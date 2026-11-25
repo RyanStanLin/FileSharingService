@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import plistlib
 import pwd
+import queue
 import secrets
 import select
 import signal
@@ -35,8 +36,9 @@ import cbor2
 import requests
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
-from websockets.exceptions import ConnectionClosedError
+from websockets.exceptions import ConnectionClosed, ConnectionClosedError
 from websockets.sync.client import connect
+from websockets.sync.server import serve
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "artifacts/FileSharingAgent.loopback"
@@ -529,6 +531,145 @@ class Acceptance(unittest.TestCase):
             self.wait(lambda: self.api("GET", self.device_api + "/file-roots/local").json())
             self.set_access(connection_id, True)
             self.assertEqual(self.entry("")["kind"], "directory")
+
+    def test_agent_recovers_stale_websocket_after_wake(self):
+        connections = queue.Queue()
+        replies = queue.Queue()
+        mute = threading.Event()
+        quiet = threading.Event()
+
+        def accept(socket):
+            try:
+                hello = json.loads(socket.recv(timeout=8))
+                connection = str(uuid.uuid4())
+                socket.send(json.dumps({"type": "ready", "deviceId": hello["deviceId"], "connectionId": connection}))
+                connections.put((hello["deviceId"], connection))
+                next_ping = 0.0
+                awaiting_pong = False
+                while True:
+                    now = time.monotonic()
+                    if mute.is_set() and not awaiting_pong:
+                        quiet.set()
+                    elif not mute.is_set() and not awaiting_pong and now >= next_ping:
+                        socket.send(json.dumps({"type": "ping", "id": connection}))
+                        awaiting_pong = True
+                        next_ping = now + 1
+                    try:
+                        frame = json.loads(socket.recv(timeout=0.25))
+                    except TimeoutError:
+                        continue
+                    if frame["type"] == "pong":
+                        awaiting_pong = False
+                        replies.put((frame["id"], time.monotonic()))
+            except ConnectionClosed:
+                return
+
+        with serve(accept, "127.0.0.1", 0, ping_interval=None, close_timeout=1) as peer:
+            thread = threading.Thread(target=peer.serve_forever, daemon=True)
+            thread.start()
+            port = peer.socket.getsockname()[1]
+            env = self.env | {"FILESHARING_TEST_ORIGIN": f"http://localhost:{port}", "FILESHARING_TEST_WAKE_SIGNAL": "1"}
+            agent = self.spawn([str(APP), "run"], "agent.log", env)
+            try:
+                device, first = connections.get(timeout=12)
+                self.assertEqual(replies.get(timeout=8)[0], first)
+
+                healthy_wake = time.monotonic()
+                agent.send_signal(signal.SIGUSR1)
+                with self.assertRaises(queue.Empty):
+                    connections.get(timeout=14)
+                pong = None
+                while not replies.empty():
+                    pong = replies.get_nowait()
+                self.assertIsNotNone(pong)
+                self.assertEqual(pong[0], first)
+                self.assertGreater(pong[1], healthy_wake + 12)
+
+                mute.set()
+                self.assertTrue(quiet.wait(5))
+                agent.send_signal(signal.SIGUSR1)
+                reconnected, replacement = connections.get(timeout=22)
+                self.assertEqual(reconnected, device)
+                self.assertNotEqual(replacement, first)
+                self.assertIsNone(agent.poll())
+            finally:
+                self.stop(agent)
+
+    def test_agent_recovers_stale_polling_after_wake(self):
+        connections = queue.Queue()
+        pulses = queue.Queue()
+        stalled = threading.Event()
+        release = threading.Event()
+        stale_channel = None
+
+        class PollingPeer(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def respond(self, value, status=200):
+                body = json.dumps(value).encode()
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except ConnectionError:
+                    pass
+
+            def reply(self, value):
+                channel = self.headers.get("X-FileSharing-Channel")
+                if channel is not None and channel == stale_channel:
+                    stalled.set()
+                    release.wait(30)
+                    self.respond({"code": "agent_connection_ended"}, 410)
+                    return
+                self.respond(value)
+                if self.path == "/agent/v1/pulse":
+                    pulses.put(channel)
+
+            def do_GET(self):
+                if self.path == "/agent/v1/ws":
+                    self.respond({"code": "websocket_required"}, 400)
+                elif self.path == "/agent/v1/commands":
+                    time.sleep(0.25)
+                    self.reply([])
+                else:
+                    self.reply({"settings": {}, "accessGranted": False})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/agent/v1/connect":
+                    device = body["deviceId"]
+                    channel = secrets.token_urlsafe(32)
+                    self.respond({"deviceId": device, "connectionId": str(uuid.uuid4()), "channel": channel})
+                    connections.put((device, channel))
+                else:
+                    self.reply({"accepted": [frame["id"] for frame in body.get("frames", [])]})
+
+            def do_DELETE(self):
+                self.reply({})
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), PollingPeer) as peer:
+            threading.Thread(target=peer.serve_forever, daemon=True).start()
+            env = self.env | {"FILESHARING_TEST_ORIGIN": f"http://localhost:{peer.server_port}", "FILESHARING_TEST_WAKE_SIGNAL": "1"}
+            agent = self.spawn([str(APP), "run"], "agent.log", env)
+            try:
+                device, first = connections.get(timeout=12)
+                self.assertEqual(pulses.get(timeout=8), first)
+                stale_channel = first
+                self.assertTrue(stalled.wait(5))
+                time.sleep(0.5)
+                agent.send_signal(signal.SIGUSR1)
+                reconnected, replacement = connections.get(timeout=22)
+                self.assertEqual(reconnected, device)
+                self.assertNotEqual(replacement, first)
+                self.assertEqual(pulses.get(timeout=8), replacement)
+                self.assertIsNone(agent.poll())
+            finally:
+                release.set()
+                self.stop(agent)
+                peer.shutdown()
 
     def test_http_polling_retains_connection_after_a_transient_frame_error(self):
         self.stop(self.server)

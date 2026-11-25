@@ -76,6 +76,15 @@ struct FileSharingAgent {
                 let state = try LocalState()
                 let enrollment = try state.loadOrCreate(homeWritable: EndpointProfile.homeWritable)
                 let transport = AgentTransport(enrollment: enrollment, state: state, supportsMaintenance: arguments.first == "run")
+                let workspace = NSWorkspace.shared.notificationCenter
+                let wake = workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak transport] _ in
+                    Task { await transport?.systemDidWake(watchdog: watchdog) }
+                }
+                defer { workspace.removeObserver(wake) }
+                #if FILESHARING_TEST
+                let wakeSignal = simulateWake(using: workspace)
+                defer { wakeSignal?.cancel() }
+                #endif
                 await transport.run(watchdog: watchdog)
             default:
                 throw AgentError("usage_run_roots_version")
@@ -89,6 +98,17 @@ struct FileSharingAgent {
             exit(1)
         }
     }
+
+    #if FILESHARING_TEST
+    private static func simulateWake(using workspace: NotificationCenter) -> DispatchSourceSignal? {
+        guard ProcessInfo.processInfo.environment["FILESHARING_TEST_WAKE_SIGNAL"] == "1" else { return nil }
+        signal(SIGUSR1, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+        source.setEventHandler { workspace.post(name: NSWorkspace.didWakeNotification, object: nil) }
+        source.resume()
+        return source
+    }
+    #endif
 
     private static func updateRoots(_ state: LocalState, arguments: [String]) throws {
         guard arguments.count >= 2 else { throw AgentError("usage_roots_add_read_or_write_absolute_path_or_remove_uuid") }
@@ -113,6 +133,7 @@ final class AgentWatchdog: @unchecked Sendable {
     private struct Heartbeats: Sendable {
         var main = SuspendingClock.now
         var transport: SuspendingClock.Instant?
+        var transportRestart: SuspendingClock.Instant?
     }
 
     private let heartbeats = OSAllocatedUnfairLock(initialState: Heartbeats())
@@ -124,7 +145,8 @@ final class AgentWatchdog: @unchecked Sendable {
             let now = SuspendingClock.now
             let stalled = heartbeats.withLock { ticks -> Bool in
                 ticks.main.duration(to: now) > .seconds(25) ||
-                    ticks.transport.map { $0.duration(to: now) > .seconds(25) } == true
+                    ticks.transport.map { $0.duration(to: now) > .seconds(25) } == true ||
+                    ticks.transportRestart.map { $0.duration(to: now) > .seconds(15) } == true
             }
             if stalled {
                 Logger(subsystem: "in.ryanl.filesharing.agent", category: "Watchdog")
@@ -139,5 +161,14 @@ final class AgentWatchdog: @unchecked Sendable {
     }
 
     func transportProgress() { heartbeats.withLock { $0.transport = .now } }
+
+    func expectTransportRestart() {
+        heartbeats.withLock { ticks in
+            if ticks.transportRestart == nil { ticks.transportRestart = .now }
+        }
+    }
+
+    func transportAttemptStarted() { heartbeats.withLock { $0.transportRestart = nil } }
+
     deinit { timer.cancel() }
 }
