@@ -116,7 +116,11 @@ actor AgentTransport {
     private let reports: OSAllocatedUnfairLock<LocalReports>
     private let monitor = NWPathMonitor()
     private let logger = Logger(subsystem: "in.ryanl.filesharing.agent", category: "Connection")
-    private var connectionAttempt: Task<Bool, Never>?
+    private enum Transport { case webSocket, polling }
+    private enum ConnectionOutcome { case disconnected, failed, skipOrigin }
+
+    private var connectionAttempt: Task<ConnectionOutcome, Never>?
+    private var attemptConnected = false
     private var socket: URLSessionWebSocketTask?
     private var outbox: [Signal] = []
     private var urgent = [JSON]()
@@ -136,7 +140,6 @@ actor AgentTransport {
     private var lastServerActivity = ContinuousClock.now
     private var changesObserved = false
     private var linkReady = false
-    private var retryDelay: Task<Void, Never>?
     private var wakeRecovery: Task<Void, Never>?
     private var policyDelivery: Task<Void, Never>?
     private var routeState: String?
@@ -149,6 +152,7 @@ actor AgentTransport {
     private var notificationWatchOwner = JSON.id()
     private static let windowTopic = "windows.changed"
     private static let heartbeatTimeout = Duration.seconds(34)
+    private static let retryInterval = Duration.seconds(5)
     @MainActor init(enrollment: Enrollment, state: LocalState, supportsMaintenance: Bool) {
         self.id = enrollment.deviceId
         let name = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
@@ -233,7 +237,6 @@ actor AgentTransport {
                 try? await Task.sleep(for: .milliseconds(500))
             }
         }
-        var outage = 0.4
         defer {
             liveness.cancel()
             signals.cancel()
@@ -243,55 +246,66 @@ actor AgentTransport {
             monitor.cancel()
             connectionAttempt?.cancel()
         }
+        let endpoints = EndpointProfile.origins.flatMap { origin in [(origin, Transport.webSocket), (origin, .polling)] }
+        var endpointIndex = 0
         while !Task.isCancelled {
-            let started = SuspendingClock.now
+            let retryAt = ContinuousClock.now + Self.retryInterval
             let generation = networkGeneration
             watchdog.transportAttemptStarted()
-            let attempt = Task { await connect(started) }
+            let (origin, transport) = endpoints[endpointIndex]
+            attemptConnected = false
+            let attempt = Task { await connect(origin, via: transport) }
             connectionAttempt = attempt
-            let refused = await withTaskCancellationHandler { await attempt.value } onCancel: { attempt.cancel() }
+            let timeout = Task {
+                do { try await ContinuousClock().sleep(until: retryAt) } catch { return }
+                guard !Task.isCancelled, !attemptConnected else { return }
+                watchdog.expectTransportRestart()
+                attempt.cancel()
+                socket?.cancel(with: .goingAway, reason: nil)
+            }
+            let outcome = await withTaskCancellationHandler { await attempt.value } onCancel: { attempt.cancel() }
+            timeout.cancel()
             connectionAttempt = nil
             if Task.isCancelled { break }
-            if started.duration(to: .now) > .seconds(20) { outage = 0.4 }
-            if networkGeneration == generation {
-                let delay = (refused ? 24 : outage) * Double.random(in: 0.85...1.15)
-                let waiting = Task<Void, Never> { try? await Task.sleep(for: .seconds(delay)) }
-                retryDelay = waiting
-                await withTaskCancellationHandler { await waiting.value } onCancel: { waiting.cancel() }
-                retryDelay = nil
-                outage = min(outage * 2, 6)
+            if outcome == .disconnected {
+                endpointIndex = 0
             } else {
-                outage = 0.4
+                let advance = outcome == .skipOrigin && transport == .webSocket ? 2 : 1
+                endpointIndex = (endpointIndex + advance) % endpoints.count
             }
+            try? await ContinuousClock().sleep(until: retryAt)
+            if networkGeneration != generation { endpointIndex = 0 }
         }
     }
 
-    private func connect(_ started: SuspendingClock.Instant) async -> Bool {
+    private func connect(_ origin: URL, via transport: Transport) async -> ConnectionOutcome {
         let connection = AgentHttp.createSession()
         defer { connection.invalidateAndCancel() }
-        var refused = false
-        for base in EndpointProfile.origins {
-            if Task.isCancelled { break }
-            let http = AgentHttp(session: connection, base: base)
-            do {
-                do {
-                    try await openSocket(http)
-                } catch let error as AgentError where ["device_already_connected", "device_revoked", "device_capacity"].contains(error.code) {
-                    throw error
-                } catch {
-                    if !Task.isCancelled, started.duration(to: .now) < .seconds(30) {
-                        try await poll(http)
-                    }
-                }
-            } catch {
-                if Task.isCancelled { break }
-                if let error = error as? AgentError, ["device_revoked", "device_capacity", "rate_limited"].contains(error.code) {
-                    refused = true
-                }
-                logger.notice("The FileSharing connection will retry.")
+        let http = AgentHttp(session: connection, base: origin)
+        do {
+            try Task.checkCancellation()
+            switch transport {
+            case .webSocket: try await openSocket(http)
+            case .polling: try await poll(http)
+            }
+        } catch {
+            if !Task.isCancelled {
+                let failure = error as NSError
+                logger.notice("The FileSharing connection will retry (\(failure.domain, privacy: .public) \(failure.code, privacy: .public)).")
+            }
+            if attemptConnected { return .disconnected }
+            switch error {
+            case let fault as AgentError where ["device_already_connected", "device_revoked", "device_capacity", "rate_limited"]
+                .contains(fault.code):
+                return .skipOrigin
+            case let network as URLError where [.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet]
+                .contains(network.code):
+                return .skipOrigin
+            default:
+                return .failed
             }
         }
-        return refused
+        return attemptConnected ? .disconnected : .failed
     }
 
     func systemDidWake(watchdog: AgentWatchdog) {
@@ -329,7 +343,6 @@ actor AgentTransport {
 
     private func resetNetwork() {
         networkGeneration += 1
-        retryDelay?.cancel()
         connectionAttempt?.cancel()
         socket?.cancel(with: .goingAway, reason: nil)
     }
@@ -388,6 +401,7 @@ actor AgentTransport {
         defer { report?.cancel() }
         while !Task.isCancelled {
             let message = try await current.receive()
+            try Task.checkCancellation()
             guard case .string(let text) = message else { throw AgentError("invalid_message") }
             let value = try JSON.decode(Data(text.utf8))
             lastServerActivity = .now
@@ -395,6 +409,7 @@ actor AgentTransport {
                 if value["type"].string == "error" { throw AgentError(value["code"].string ?? "connection_unavailable") }
                 guard value["type"].string == "ready", value["deviceId"].string == id else { throw AgentError("invalid_message") }
                 changesObserved = true
+                attemptConnected = true
                 linkReady = true
                 if let activeOrigin { terminals.connected(activeOrigin, value["connectionId"].string) }
                 logger.notice("WebSocket connection established.")
@@ -420,7 +435,7 @@ actor AgentTransport {
 
     private func checkSocket(signal: AsyncStream<Void>.Continuation) async throws {
         while !Task.isCancelled {
-            if lastServerActivity.duration(to: .now) > (changesObserved ? Self.heartbeatTimeout : .seconds(9)) {
+            if changesObserved, lastServerActivity.duration(to: .now) > Self.heartbeatTimeout {
                 throw AgentError("connection_timeout")
             }
             if changesObserved { signal.yield() }
@@ -464,9 +479,11 @@ actor AgentTransport {
 
     private func poll(_ http: AgentHttp) async throws {
         let response = try await http.call("connect", body: hello)
+        try Task.checkCancellation()
         guard response["deviceId"].string == id else { throw AgentError("invalid_message") }
         let channel = try response.requireString("channel")
         activeOrigin = http.base
+        attemptConnected = true
         linkReady = true
         terminals.connected(http.base, response["connectionId"].string)
         lastServerActivity = .now

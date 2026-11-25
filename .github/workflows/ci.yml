@@ -59,6 +59,7 @@ jobs:
             Acceptance.test_directory_websocket_rename_and_external_change \
             Acceptance.test_stream_ranges_resume_and_version_precondition \
             Acceptance.test_running_agent_recovers_when_server_restarts \
+            Acceptance.test_agent_retries_offline_every_five_seconds \
             Acceptance.test_agent_recovers_stale_websocket_after_wake \
             Acceptance.test_agent_recovers_stale_polling_after_wake \
             Acceptance.test_maintenance_restart_is_held_and_can_end_while_agent_is_offline \

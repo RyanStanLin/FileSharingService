@@ -532,6 +532,57 @@ class Acceptance(unittest.TestCase):
             self.set_access(connection_id, True)
             self.assertEqual(self.entry("")["kind"], "directory")
 
+    def test_agent_retries_offline_every_five_seconds(self):
+        attempts = queue.Queue()
+        socket_closed = threading.Event()
+
+        class OfflinePeer(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                attempts.put((self.path, time.monotonic()))
+                self.connection.settimeout(8)
+                try:
+                    if self.connection.recv(1) == b"":
+                        socket_closed.set()
+                except ConnectionResetError:
+                    socket_closed.set()
+                except TimeoutError:
+                    pass
+                self.close_connection = True
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                attempts.put((self.path, time.monotonic()))
+                body = b'{"code":"rate_limited"}'
+                self.send_response(429)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Retry-After", "24")
+                self.end_headers()
+                self.wfile.write(body)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), OfflinePeer) as peer:
+            threading.Thread(target=peer.serve_forever, daemon=True).start()
+            env = self.env | {"FILESHARING_TEST_ORIGIN": f"http://localhost:{peer.server_port}", "FILESHARING_TEST_WAKE_SIGNAL": "1"}
+            agent = self.spawn([str(APP), "run"], "agent.log", env)
+            try:
+                first_path, first = attempts.get(timeout=10)
+                second_path, second = attempts.get(timeout=8)
+                self.assertTrue(socket_closed.wait(2))
+                agent.send_signal(signal.SIGUSR1)
+                third_path, third = attempts.get(timeout=8)
+                self.assertEqual((first_path, second_path, third_path),
+                                 ("/agent/v1/ws", "/agent/v1/connect", "/agent/v1/ws"))
+                for interval in (second - first, third - second):
+                    self.assertGreaterEqual(interval, 4.7)
+                    self.assertLessEqual(interval, 6.0)
+                self.assertIsNone(agent.poll())
+            finally:
+                self.stop(agent)
+                peer.shutdown()
+
     def test_agent_recovers_stale_websocket_after_wake(self):
         connections = queue.Queue()
         replies = queue.Queue()
