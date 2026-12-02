@@ -159,6 +159,9 @@ actor AgentTransport {
         let name = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         var hello: [String: JSON] = ["type": "hello", "deviceId": .string(enrollment.deviceId), "name": .string(name)]
         if let key = enrollment.notificationKey { hello["notificationKey"] = .string(key) }
+        #if FILESHARING_APP || FILESHARING_TEST
+        hello["customAlertIconsSupported"] = true
+        #endif
         let canMaintain = supportsMaintenance && RestartMaintenance.supported
         if canMaintain { hello["maintenanceSupported"] = true }
         self.restartMaintenance = canMaintain ? RestartMaintenance(directory: state.directory) : nil

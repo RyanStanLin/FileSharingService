@@ -53,6 +53,24 @@
   gap: var(--base-size-4);
 }
 
+.iconSelect {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+}
+
+.iconPreview {
+  flex: none;
+  object-fit: contain;
+  border-radius: var(--borderRadius-medium);
+  background: var(--bgColor-muted);
+}
+
+.iconNote {
+  flex: 1 0 100%;
+  color: var(--fgColor-muted);
+  font: var(--text-caption-shorthand);
+}
+
 .editor {
   gap: calc(var(--base-size-8) + var(--base-size-2));
   padding: var(--base-size-16);

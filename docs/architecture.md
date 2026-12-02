@@ -47,6 +47,8 @@ Agent 使用 `openat`、`fstatat`、`renameatx_np` 和 `unlinkat` 逐级处理�
 
 Agent 返回 `{type:"result",id,ok:true,payload}` 或 `{type:"result",id,ok:false,code}`。遥测帧为 `{type:"event",id,topic,snapshot,payload}`。WSS 的收到确认使用 `{type:"ack",id}`。带网络中断的结果可能未知，修改请求返回设备超时时，前端应重新读取目标状态和版本。
 
+Agent 使用 `GET /agent/v1/config` 获取[首次启动权限策略](api.md#首次启动权限策略)。支持自定义 Alert 图标的 Agent 在 WSS `hello` 或 HTTPS `connect` 提交 `customAlertIconsSupported:true`。使用自定义图标时，`interaction.dialog`、`interaction.dialog.masked` 和 `interaction.dialog.form` 命令的 `payload` 带有 `iconId` 和 `iconPng`。后者是最多 80 KiB 的归一化 PNG 字节的标准 Base64。浏览器 `jobs.changed` 事件仍仅包含作业元数据。
+
 Agent 0.5.2 起，剪贴板事件通过 WSS 发送以下帧，HTTPS 回退通过 `POST /agent/v1/frames` 的 `frames` 数组发送同样的帧。服务端原样归档 `content` 字符串，浏览器实时订阅只接收事件序号及时间等元数据。旧版 Agent 可以省略 `content`。 [剪贴板档案 API](api.md#交互与剪贴板历史)
 
 ```json

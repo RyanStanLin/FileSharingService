@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Dapper;
 
@@ -30,9 +31,11 @@ internal sealed class JobService(Database db, AgentBroker broker, ReviewService 
     private readonly SemaphoreSlim slots = new(9);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Device, string Kind), byte> exclusive = new();
 
-    public async Task<JobView> Start(Review review, string device, string kind, object data, CancellationToken ct)
+    public async Task<JobView> Start(Review review, string device, string kind, object data, CancellationToken ct, byte[]? iconPng = null)
     {
-        var connectionId = broker.RequireAccess(device);
+        var link = broker.AccessibleLink(device);
+        if (iconPng is not null && !link.CustomAlertIconsSupported)
+            throw Fault.Conflict("custom_alert_icons_unsupported");
         if (!slots.Wait(0))
             throw new Fault(429, "job_limit");
         var job = new JobRecord(Secrets.Id(), review.Initiator, device, kind, "queued", Clock.Now, null, null, null, review.Id);
@@ -52,11 +55,11 @@ internal sealed class JobService(Database db, AgentBroker broker, ReviewService 
             Release(job);
             throw;
         }
-        _ = Run(job, data, connectionId);
+        _ = Run(job, data, link.Id, iconPng);
         return job.View;
     }
 
-    private async Task Run(JobRecord job, object data, string connectionId)
+    private async Task Run(JobRecord job, object data, string connectionId, byte[]? iconPng)
     {
         try
         {
@@ -78,7 +81,14 @@ internal sealed class JobService(Database db, AgentBroker broker, ReviewService 
                 DialogRequest { MaskText: true } => InteractionEndpoints.MaskedDialog,
                 _ => job.Kind
             };
-            var pending = broker.Invoke(job.DeviceId, commandKind, data, ct, commandId: job.Id,
+            object command = data;
+            if (iconPng is not null)
+            {
+                var dialogCommand = (JsonObject)JsonSerializer.SerializeToNode(data, Wire.Json)!;
+                dialogCommand["iconPng"] = Convert.ToBase64String(iconPng);
+                command = dialogCommand;
+            }
+            var pending = broker.Invoke(job.DeviceId, commandKind, command, ct, commandId: job.Id,
                 timeout: commandTimeout, connectionId: connectionId, progress: progress);
             if (job.Kind == InteractionEndpoints.Dialog)
             {

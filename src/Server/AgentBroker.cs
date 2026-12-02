@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Dapper;
 
 namespace FileSharing;
@@ -9,7 +10,8 @@ namespace FileSharing;
 internal sealed record AgentCommand(string Type, string Id, string Kind, JsonElement Payload);
 internal sealed record AgentFrame(string Type, string? Id, string? Topic, string? Code, JsonElement? Payload, bool? Ok, bool? Snapshot);
 internal sealed record AgentPresence(bool Online, string? Protocol, DateTimeOffset? ConnectedAt, DateTimeOffset? LastCommunicationAt,
-    double? LatencyMs, long? ConnectionSeconds, string? ConnectionId, bool AccessGranted, string? PeerAddress);
+    double? LatencyMs, long? ConnectionSeconds, string? ConnectionId, bool AccessGranted, string? PeerAddress,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CustomAlertIconsSupported = false);
 
 internal sealed class AgentBroker(Database db, AgentRegistration registration, NotificationDeviceTrust trust,
     IHostApplicationLifetime lifetime, ILogger<AgentBroker> logger)
@@ -27,7 +29,8 @@ internal sealed class AgentBroker(Database db, AgentRegistration registration, N
 
     private enum PresenceChange { None, Open, Close }
 
-    internal sealed class Link(string device, string protocol, string? peerAddress, string? notificationProof, bool maintenanceSupported)
+    internal sealed class Link(string device, string protocol, string? peerAddress, string? notificationProof, bool maintenanceSupported,
+        bool customAlertIconsSupported)
     {
         private readonly CancellationTokenSource stop = new();
 
@@ -37,6 +40,7 @@ internal sealed class AgentBroker(Database db, AgentRegistration registration, N
         public string? PeerAddress { get; } = peerAddress;
         public string? NotificationProof { get; } = notificationProof;
         public bool MaintenanceSupported { get; } = maintenanceSupported;
+        public bool CustomAlertIconsSupported { get; } = customAlertIconsSupported;
         public bool NotificationTrusted { get; set; }
         public SemaphoreSlim Lifecycle { get; } = new(1, 1);
         public string? Channel { get; } = protocol == "https" ? Secrets.New() : null;
@@ -77,7 +81,8 @@ internal sealed class AgentBroker(Database db, AgentRegistration registration, N
                     throw Fault.Conflict("device_already_connected");
             }
             await registration.Register(device, name, ct);
-            var link = new Link(device, protocol, context.Connection.RemoteIpAddress?.ToString(), proof, hello.MaintenanceSupported == true);
+            var link = new Link(device, protocol, context.Connection.RemoteIpAddress?.ToString(), proof,
+                hello.MaintenanceSupported == true, hello.CustomAlertIconsSupported == true);
             await Publish(link, CancellationToken.None, PresenceChange.Open);
             links[device] = link;
             if (link.Channel is { } channel)
@@ -448,7 +453,8 @@ internal sealed class AgentBroker(Database db, AgentRegistration registration, N
 
     private static AgentPresence Read(Link link) => Online(link)
         ? new(true, link.Protocol, Clock.At(link.Connected), Clock.At(link.Seen), link.Latency,
-            (long)Stopwatch.GetElapsedTime(link.ConnectedTick).TotalSeconds, link.Id, link.AccessGranted, link.PeerAddress)
+            (long)Stopwatch.GetElapsedTime(link.ConnectedTick).TotalSeconds, link.Id, link.AccessGranted, link.PeerAddress,
+            link.CustomAlertIconsSupported)
         : new(false, null, null, Clock.At(link.Seen), null, null, null, false, null);
 
     private static Fault RemoteFault(string? code) => code switch

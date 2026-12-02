@@ -15,6 +15,7 @@ export interface AlertDraft {
   choices: AlertChoice[]
   primaryId?: string
   requireLocalAuthentication?: boolean
+  iconId?: string
 }
 
 function identifier() {
@@ -43,7 +44,7 @@ export function draftFromRecord({request, result}: AlertDetail): AlertDraft | un
   const primaryId = choices.some(choice => choice.isPrimary != null)
     ? choices.find(choice => choice.isPrimary)?.id : choices[0].id
   return {title, message, choices, fields, primaryId,
-    requireLocalAuthentication: request.requireLocalAuthentication || result.locallyAuthenticated}
+    requireLocalAuthentication: request.requireLocalAuthentication || result.locallyAuthenticated, iconId: request.iconId}
 }
 
 export function alertPayload(draft: AlertDraft): AlertRequest {
@@ -54,6 +55,7 @@ export function alertPayload(draft: AlertDraft): AlertRequest {
     choices: primary ? [primary, ...choices.filter(choice => choice !== primary)] : choices,
     textFields: draft.fields.length ? draft.fields : undefined,
     requireLocalAuthentication: draft.requireLocalAuthentication,
+    iconId: draft.iconId,
   }
 }
 

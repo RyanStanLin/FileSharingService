@@ -3,7 +3,9 @@ import AppKit
 import CoreGraphics
 import Darwin
 import Foundation
+import ImageIO
 import LocalAuthentication
+import UniformTypeIdentifiers
 
 private struct DialogField {
     let id: String?
@@ -60,7 +62,7 @@ final class NativeDialog: NSObject, NSTextFieldDelegate {
         let reply: JSON
         do {
             guard parent > 1 else { throw AgentError("invalid_request") }
-            let bytes = try DialogProcess.readFrame(FileHandle.standardInput)
+            let bytes = try DialogProcess.readFrame(FileHandle.standardInput, limit: DialogProcess.maximumIconRequest)
             reply = ["payload": try await present(JSON.decode(bytes), parent: parent)]
         } catch {
             reply = ["code": .string((error as? AgentError)?.code ?? "dialog_presentation_failed")]
@@ -103,13 +105,14 @@ final class NativeDialog: NSObject, NSTextFieldDelegate {
         }
         let primary = choices.firstIndex { $0["isPrimary"].bool == true } ??
             (choices.allSatisfy { $0["isPrimary"].bool == nil } ? 0 : nil)
+        let icon = try dialogIcon(input)
         return try await NativeDialog(title: title, message: message, options: options, primary: primary, fields: fields,
-                                      isForm: isForm, requireAuthentication: requireAuthentication)
+                                      isForm: isForm, requireAuthentication: requireAuthentication, icon: icon)
             .show(for: .seconds(seconds), parent: parent)
     }
 
     private init(title: String, message: String, options: [(String, String)], primary: Int?, fields: [DialogField], isForm: Bool,
-                 requireAuthentication: Bool) {
+                 requireAuthentication: Bool, icon: NSImage) {
         self.options = options
         self.isForm = isForm
         self.requireAuthentication = requireAuthentication
@@ -122,12 +125,30 @@ final class NativeDialog: NSObject, NSTextFieldDelegate {
         alert.alertStyle = .informational
         alert.messageText = title
         alert.informativeText = message
-        alert.icon = NSApplication.shared.applicationIconImage
+        alert.icon = icon
         configureAccessory()
         for (index, option) in options.enumerated() {
             alert.addButton(withTitle: option.1).keyEquivalent = index == primary ? "\r" : ""
         }
         updateButtons()
+    }
+
+    private static func dialogIcon(_ input: JSON) throws -> NSImage {
+        guard input["iconPng"] != .null || input["iconId"] != .null else {
+            return NSApplication.shared.applicationIconImage
+        }
+        guard let encoded = input["iconPng"].string, encoded.utf8.count <= 109_228,
+              let bytes = Data(base64Encoded: encoded), bytes.count <= 80 * 1024,
+              let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              CGImageSourceGetType(source) as String? == UTType.png.identifier, CGImageSourceGetCount(source) == 1,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, (1...128).contains(width),
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, (1...128).contains(height),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw AgentError("invalid_alert_icon")
+        }
+        let scale = 64 / CGFloat(max(width, height))
+        return NSImage(cgImage: image, size: NSSize(width: CGFloat(width) * scale, height: CGFloat(height) * scale))
     }
 
     private func configureAccessory() {

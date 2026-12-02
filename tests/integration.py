@@ -112,14 +112,17 @@ def passive_ports(excluded):
     raise RuntimeError("Could not reserve a local passive port range.")
 
 
-def png():
+def png(width=1, height=1, pixels=None):
     signature = b"\x89PNG\r\n\x1a\n"
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-    return signature + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + (
-        chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b"")
+    pixels = pixels if pixels is not None else b"\xff\x00\x00" * (width * height)
+    stride = width * 3
+    scanlines = b"".join(b"\x00" + pixels[row:row + stride] for row in range(0, len(pixels), stride))
+    return signature + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + (
+        chunk(b"IDAT", zlib.compress(scanlines)) + chunk(b"IEND", b"")
     )
 
 
@@ -865,6 +868,7 @@ class Acceptance(unittest.TestCase):
                 DROP TABLE TerminalSessions;
                 DROP TABLE DeviceMaintenance;
                 DROP TABLE StartupConfig;
+                DROP TABLE AlertIcons;
                 CREATE TABLE FtpAccountsPrior(
                     Id TEXT PRIMARY KEY, Name TEXT NOT NULL COLLATE NOCASE UNIQUE, Owner TEXT NOT NULL REFERENCES Operators(Id),
                     Mode TEXT NOT NULL CHECK(Mode IN ('ftp','ftps')), SecretHash TEXT NOT NULL,
@@ -895,7 +899,7 @@ class Acceptance(unittest.TestCase):
         item = self.api("GET", self.device_api + f"/clipboard/records/{clipboard_id}").json()
         self.assertEqual((item["occurredAt"], item["content"]), (stamp, "N/A"))
         with closing(sqlite3.connect(self.work / "db" / "filesharing.db")) as data, data:
-            self.assertEqual(data.execute("PRAGMA user_version").fetchone()[0], 11)
+            self.assertEqual(data.execute("PRAGMA user_version").fetchone()[0], 12)
             self.assertEqual(data.execute("PRAGMA foreign_key_check").fetchall(), [])
             self.assertNotIn("PublicKey", [row[1] for row in data.execute("PRAGMA table_info(Devices)")])
             self.assertEqual(data.execute("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('AgentTokens','Activations')").fetchone()[0], 0)
@@ -1669,6 +1673,86 @@ app.run()
                 completed = self.finished_job(pending)
                 self.assertEqual((completed["state"], completed["error"], completed["result"]),
                                  ("cancelled", "review_ended", None))
+
+    def test_custom_alert_icon_reaches_agent_dialog_helper_on_both_transports(self):
+        helper = self.work / "dialog-helper"
+        helper.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+from datetime import datetime, timezone
+
+request = json.load(sys.stdin)
+Path(os.environ["FILESHARING_TEST_DIALOG_CAPTURE"]).write_text(json.dumps(request))
+print(json.dumps({"payload": {"outcome": "submitted", "choiceId": "ok", "text": None,
+                              "respondedAt": datetime.now(timezone.utc).isoformat(),
+                              "textValues": {"detail": "Received"}}}))
+""")
+        helper.chmod(0o700)
+        capture = self.work / "dialog.json"
+        self.env["FILESHARING_TEST_DIALOG_HELPER"] = str(helper)
+        self.env["FILESHARING_TEST_DIALOG_CAPTURE"] = str(capture)
+        self.setup_device()
+        icons = API + "/alert-icons"
+        headers = {"Content-Type": "image/png"}
+        self.api("GET", icons, 401, session=self.client())
+        svg = b"<svg xmlns='http://www.w3.org/2000/svg' />"
+        self.api("POST", icons, 415, params={"name": "SVG"}, headers={"Content-Type": "image/svg+xml"}, data=svg)
+        self.api("POST", icons, 400, params={"name": "Wrong bytes"}, headers=headers, data=svg)
+        self.api("POST", icons, 400, params={"name": "Incomplete"}, headers=headers, data=png()[:39])
+        dimensions = self.api("POST", icons, 400, params={"name": "Wide"}, headers=headers, data=png(width=513))
+        self.assertEqual(dimensions.json()["code"], "invalid_alert_icon_dimensions")
+        self.api("POST", icons, 413, params={"name": "Large"}, headers=headers, data=b"x" * (256 * 1024 + 1))
+
+        side = 129
+        source = png(side, side, pixels=hashlib.shake_256(b"alert icon fixture").digest(side * side * 3))
+        uploaded = self.api("POST", icons, 201, params={"name": "On-call"}, headers=headers, data=source)
+        icon = uploaded.json()
+        route = uploaded.headers["Location"]
+        self.assertEqual(self.api("GET", icons).json(), [icon])
+        self.api("GET", route, 401, session=self.client())
+        image = self.api("GET", route)
+        self.assertEqual(image.headers["Content-Type"], "image/png")
+        data = image.content
+        self.assertEqual(struct.unpack(">II", data[16:24]), (128, 128))
+        self.assertGreater(len(base64.b64encode(data)), 32_768)
+
+        request = {"title": "Icon fixture", "message": "Local test", "iconId": icon["id"],
+                   "choices": [{"id": "ok", "label": "OK"}], "textFields": [{"id": "detail"}]}
+        dialogs = self.device_api + "/interactions/dialogs"
+        for protocol in ("wss", "https"):
+            with self.subTest(protocol=protocol):
+                if protocol == "https":
+                    self.stop(self.agent)
+                    self.stop(self.server)
+                    self.start_server(polling=True)
+                    self.agent = self.spawn([str(APP), "run"], "agent.log", self.env)
+                    def connected():
+                        connection = self.api("GET", self.device_api).json()["connection"]
+                        return connection if connection["protocol"] == protocol else None
+                    self.set_access(self.wait(connected)["connectionId"], True)
+                presence = self.api("GET", self.device_api).json()["connection"]
+                self.assertTrue(presence["customAlertIconsSupported"])
+                self.assertEqual(presence["protocol"], protocol)
+                job = self.api("POST", dialogs, 202, json=request).json()
+                response = self.finished_job(job)
+                self.assertEqual((response["state"], response["result"]["textValues"]), ("completed", {"detail": "Received"}))
+                command = json.loads(capture.read_text())
+                self.assertEqual(command["iconId"], icon["id"])
+                self.assertEqual(base64.b64decode(command["iconPng"], validate=True), data)
+                saved = self.api("GET", dialogs + "/" + job["id"]).json()
+                self.assertEqual(saved["request"]["iconId"], icon["id"])
+                self.assertNotIn("iconPng", saved["request"])
+
+        legacy = str(uuid.uuid4())
+        connection = self.api("POST", "/agent/v1/connect", json={"deviceId": legacy, "name": "Legacy agent"}).json()
+        legacy_route = f"{API}/devices/{legacy}"
+        self.api("PUT", legacy_route + "/connection-access",
+                 json={"connectionId": connection["connectionId"], "enabled": True})
+        unsupported = self.api("POST", legacy_route + "/interactions/dialogs", 409, json=request)
+        self.assertEqual(unsupported.json()["code"], "custom_alert_icons_unsupported")
+        self.api("DELETE", route, 204)
+        self.api("GET", route, 404)
+        self.api("POST", dialogs, 404, json=request)
 
     def test_dialog_helper_crash_and_timeout_preserve_connection(self):
         helper = self.work / "dialog-helper"

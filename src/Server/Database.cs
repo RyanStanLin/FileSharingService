@@ -44,6 +44,7 @@ internal sealed class Database(Settings settings)
             case 9:
             case 10:
             case 11:
+            case 12:
                 break;
             default:
                 throw new InvalidOperationException($"Unsupported database version {version}");
@@ -66,10 +67,12 @@ internal sealed class Database(Settings settings)
             connection.Execute(DeviceMaintenance.Migration, transaction: transaction);
         if (version < 11)
             connection.Execute(StartupConfigEndpoints.Migration, transaction: transaction);
+        if (version < 12)
+            connection.Execute(AlertIcons.Migration, transaction: transaction);
         connection.Execute("UPDATE NotificationDevices SET ConnectionId=NULL WHERE ConnectionId IS NOT NULL", transaction: transaction);
         if (connection.Query("PRAGMA foreign_key_check", transaction: transaction).Any())
             throw new InvalidOperationException("Database foreign key check failed.");
-        connection.Execute("PRAGMA user_version=11", transaction: transaction);
+        connection.Execute("PRAGMA user_version=12", transaction: transaction);
         transaction.Commit();
         connection.Execute("PRAGMA foreign_keys=ON");
     }

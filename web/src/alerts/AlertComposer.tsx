@@ -6,6 +6,7 @@ import {useLanguage} from '../i18n'
 import {useTask} from '../ui/async'
 import {ErrorText} from '../ui/Feedback'
 import {AlertInput, ButtonEditor, choiceLabelId, fieldHintId, TextFieldEditor} from './AlertEditors'
+import {AlertIconField} from './AlertIconField'
 import {alertPayload, alertTextError, choiceLimit, fieldLimit, newChoice, newField, textLimits, type AlertDraft} from './alertDraft'
 import styles from './composer.module.css'
 
@@ -18,10 +19,11 @@ function ComposerHeading({title, dialogLabelId, onClose}: DialogHeaderProps) {
   </div>
 }
 
-export function AlertComposer({deviceId, initial, enabled, returnFocusRef, close, queued}: {
+export function AlertComposer({deviceId, initial, enabled, customIconsSupported, returnFocusRef, close, queued}: {
   deviceId: string
   initial: AlertDraft
   enabled: boolean
+  customIconsSupported: boolean
   returnFocusRef: RefObject<HTMLButtonElement | null>
   close: () => void
   queued: (job: AlertJob, title: string) => void
@@ -30,6 +32,7 @@ export function AlertComposer({deviceId, initial, enabled, returnFocusRef, close
   const [draft, setDraft] = useState(initial)
   const [validate, setValidate] = useState(false)
   const task = useTask()
+  const canSubmit = enabled && (customIconsSupported || !draft.iconId)
   const formId = useId()
   const form = useRef<HTMLFormElement>(null)
   const titleInput = useRef<HTMLInputElement>(null)
@@ -38,7 +41,7 @@ export function AlertComposer({deviceId, initial, enabled, returnFocusRef, close
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!enabled || task.busy) return
+    if (!canSubmit || task.busy) return
     setValidate(true)
     const invalid = alertTextError(t, draft.title, textLimits.title, true) ||
       alertTextError(t, draft.message, textLimits.message, true, true) ||
@@ -80,6 +83,8 @@ export function AlertComposer({deviceId, initial, enabled, returnFocusRef, close
             onChange={title => setDraft(current => ({...current, title}))} validate={validate} maximum={textLimits.title} />
           <AlertInput label="alertSubtitle" placeholder="alertSubtitle" value={draft.message} required multiline
             onChange={message => setDraft(current => ({...current, message}))} validate={validate} maximum={textLimits.message} />
+          <AlertIconField iconId={draft.iconId} supported={customIconsSupported}
+            change={iconId => setDraft(current => ({...current, iconId}))} />
         </div>
         <div className={styles.editors}>
           {draft.fields.map((field, index) => <TextFieldEditor key={field.id} field={field} number={index + 1} validate={validate}
@@ -115,6 +120,6 @@ export function AlertComposer({deviceId, initial, enabled, returnFocusRef, close
           disabled={task.busy || draft.choices.length >= choiceLimit}>{t('alertAddButton')}</Button>
       </ButtonGroup>
       <Button form={formId} type="submit" variant="primary" size="medium" leadingVisual={PaperAirplaneIcon}
-        loading={task.busy} disabled={!enabled}>{t('alertPush')}</Button>
+        loading={task.busy} disabled={!canSubmit}>{t('alertPush')}</Button>
     </div>} />
 }

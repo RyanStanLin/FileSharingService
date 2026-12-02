@@ -16,7 +16,8 @@ internal sealed record DialogRequest(string Title, string Message, string? Icon,
     bool AskText = false, bool TextRequired = false, int TimeoutSeconds = 90,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RequireLocalAuthentication = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool MaskText = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DialogTextField>? TextFields = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DialogTextField>? TextFields = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IconId = null);
 
 /// <summary>Content for one local macOS notification.</summary>
 internal sealed record LocalNotificationRequest(string Title, string Message, bool Sound = false);
@@ -43,7 +44,7 @@ internal static class InteractionEndpoints
     }
 
     private static async Task<Accepted<JobView>> Present(string id, DialogRequest body, HttpContext context, ReviewService reviews,
-        DeviceService devices, JobService jobs, CancellationToken ct)
+        DeviceService devices, JobService jobs, Database db, CancellationToken ct)
     {
         var review = await reviews.Require(context, ct);
         await devices.Require(id, ct);
@@ -64,7 +65,8 @@ internal static class InteractionEndpoints
         ValidateFields(body.TextFields);
         var request = body with { Title = Secrets.Text(body.Title, 100), Message = Message(body.Message, 1000),
             Choices = choices, Icon = body.Icon ?? "info" };
-        var job = await jobs.Start(review, id, Dialog, request, ct);
+        var png = request.IconId is { } icon ? await AlertIcons.Load(db, review.Initiator, icon, ct) : null;
+        var job = await jobs.Start(review, id, Dialog, request, ct, png);
         return TypedResults.Accepted($"/api/v1/jobs/{job.Id}", job);
     }
 

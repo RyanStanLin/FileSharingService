@@ -346,6 +346,19 @@ Agent 0.4.4 起使用独立进程中的 AppKit `NSAlert` 置顶显示应用图�
 
 Agent 0.4.3 起支持遮蔽企业审批码。提交 `askText:true,maskText:true`，使用 `textRequired` 选择必填或选填。Mac 使用 `NSSecureTextField`，点击选项时按原样回传输入值。创建请求的管理员通过 `GET /jobs/{id}` 的 `result.text` 获取审批码。WebSocket 完成事件只包含作业标识、状态与种类。设备通道使用独立的 `interaction.dialog.masked` 命令，旧 Agent 会返回 `unsupported`。 [Apple NSSecureTextField](https://developer.apple.com/documentation/appkit/nssecuretextfield)
 
+### 自定义 Alert 图标
+
+| 方法与路径 | 请求 | 成功响应 |
+| --- | --- | --- |
+| `GET /alert-icons` | 无 | `200 [{id,name,createdAt}]` |
+| `POST /alert-icons?name=On-call` | `Content-Type: image/png`，原始 PNG 字节 | `201 {id,name,createdAt}` 和 `Location` |
+| `GET /alert-icons/{iconId}` | 无 | `200 image/png` |
+| `DELETE /alert-icons/{iconId}` | 无 | `204` |
+
+图标库按管理员隔离，要求已解锁的会话。上传支持最大 256 KiB、512 × 512 像素的静态 PNG，名称最长 80 字符。服务端验证并重新编码为最长边不超过 128 像素的 PNG。每个管理员最多保存 64 个图标。读图响应禁止缓存，上传和删除记入审计。
+
+发送 Alert 时在请求加上 `"iconId":"<图标 UUID>"`。省略时显示 FileSharing 应用图标。服务端通过当前已授权连接发送图标字节，支持 WSS 与 HTTPS 回退。设备连接有 `customAlertIconsSupported:true` 时可使用自定义图标。旧 Agent 返回 `409 custom_alert_icons_unsupported`。图标档案保存 `request.iconId`，再次发送时可沿用。图标删除后，既有记录可读，重发时需改选。找不到图标返回 `404 alert_icon_not_found`。
+
 ### 自定义输入框
 
 Agent 0.5.1 起，可在同一个 NSAlert 中按顺序显示 1–6 个输入框。使用 `textFields` 数组发送配置。每个字段的 `id` 在数组内唯一，格式与选项 ID 相同。`hintText` 为输入框为空时显示的提示，最多 120 个 UTF-16 码元。`defaultText` 为原样预填的值，最多 1024 个 UTF-16 码元。`disabled`、`required`、`maskText` 各自默认为 `false`。禁用项只显示预填值。启用且必填的输入框填上非空白内容后才可提交。遮蔽字段使用原生 NSSecureTextField。 [Apple AppKit 附件视图](https://developer.apple.com/documentation/appkit/nsalert/accessoryview)

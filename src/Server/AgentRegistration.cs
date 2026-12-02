@@ -2,7 +2,8 @@ using Dapper;
 
 namespace FileSharing;
 
-internal sealed record AgentHello(string? Type, string DeviceId, string Name, string? NotificationKey, bool? MaintenanceSupported);
+internal sealed record AgentHello(string? Type, string DeviceId, string Name, string? NotificationKey, bool? MaintenanceSupported,
+    bool? CustomAlertIconsSupported);
 
 internal sealed class AgentRegistration(Database db, Settings settings)
 {

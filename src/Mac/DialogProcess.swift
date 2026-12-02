@@ -6,6 +6,7 @@ enum DialogProcess {
     private static let queue = DispatchQueue(label: "FileSharing.dialog-helper", qos: .userInitiated)
     private static let pipeIO = DispatchQueue(label: "FileSharing.dialog-pipe", qos: .userInitiated, attributes: .concurrent)
     private static let maximum = 32_768
+    static let maximumIconRequest = 196_608
 
     static func run(_ executable: URL?, input: JSON) async throws -> JSON {
         guard let executable else { throw AgentError("unsupported") }
@@ -13,7 +14,8 @@ enum DialogProcess {
             throw AgentError("invalid_request")
         }
         let request = try input.encoded()
-        guard request.count <= maximum else { throw AgentError("invalid_request") }
+        let limit = input["iconPng"] == .null ? maximum : maximumIconRequest
+        guard request.count <= limit else { throw AgentError("invalid_request") }
         let replies = AsyncThrowingStream<JSON, Error> { stream in
             let finished = DispatchSemaphore(value: 0)
             stream.onTermination = { termination in
@@ -94,11 +96,11 @@ enum DialogProcess {
         return reply["payload"]
     }
 
-    static func readFrame(_ handle: FileHandle) throws -> Data {
+    static func readFrame(_ handle: FileHandle, limit: Int = maximum) throws -> Data {
         var bytes = Data()
-        while let chunk = try handle.read(upToCount: min(4_096, maximum + 1 - bytes.count)), !chunk.isEmpty {
+        while let chunk = try handle.read(upToCount: min(4_096, limit + 1 - bytes.count)), !chunk.isEmpty {
             bytes.append(chunk)
-            if bytes.count > maximum { throw AgentError("invalid_request") }
+            if bytes.count > limit { throw AgentError("invalid_request") }
         }
         return bytes
     }

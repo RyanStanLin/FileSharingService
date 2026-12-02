@@ -87,6 +87,7 @@ export default function AlertWorkspace({device, authorize, authorizationBusy, au
       <div ref={end} className={explorer.pageEnd} aria-hidden="true" />
     </div>
     {draft && <AlertComposer initial={draft} deviceId={device.id} enabled={canSend}
+      customIconsSupported={device.connection.customAlertIconsSupported === true}
       returnFocusRef={returnFocus} close={() => setDraft(undefined)} queued={queued} />}
   </>
 }

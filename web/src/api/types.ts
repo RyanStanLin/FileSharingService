@@ -20,6 +20,7 @@ export interface Connection {
   lastCommunicationAt?: string | null
   latencyMs?: number | null
   peerAddress?: string | null
+  customAlertIconsSupported?: boolean
 }
 
 export interface Device {

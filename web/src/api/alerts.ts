@@ -1,4 +1,4 @@
-import {query, request, send} from './client'
+import {apiPrefix, query, request, send} from './client'
 import {deviceRoute} from './devices'
 import type {Page} from './types'
 
@@ -22,6 +22,28 @@ export interface AlertRequest {
   choices: AlertChoice[]
   textFields?: (AlertField & {defaultText: string})[]
   requireLocalAuthentication?: boolean
+  iconId?: string
+}
+
+export interface AlertIcon {
+  id: string
+  name: string
+  createdAt: string
+}
+
+export const alertIconUploadLimit = 256 * 1024
+const alertIconsRoute = '/alert-icons'
+
+export function readAlertIcons(signal: AbortSignal) {
+  return request<AlertIcon[]>(alertIconsRoute, {signal})
+}
+
+export function uploadAlertIcon(name: string, file: File, signal: AbortSignal) {
+  return request<AlertIcon>(query(alertIconsRoute, {name}), {method: 'POST', headers: {'Content-Type': 'image/png'}, body: file, signal})
+}
+
+export function alertIconUrl(id: string) {
+  return apiPrefix + alertIconsRoute + '/' + encodeURIComponent(id)
 }
 
 type Outcome = 'submitted' | 'dismissed' | 'expired'
@@ -52,7 +74,7 @@ export interface AlertRecord extends AlertSummary {
 
 export interface AlertDetail {
   record: AlertRecord
-  request: (Pick<AlertRequest, 'title' | 'message' | 'choices' | 'requireLocalAuthentication'> & {
+  request: (Pick<AlertRequest, 'title' | 'message' | 'choices' | 'requireLocalAuthentication' | 'iconId'> & {
     askText: boolean
     textRequired: boolean
     maskText: boolean
