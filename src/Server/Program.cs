@@ -176,6 +176,7 @@ public static class Program
         var api = app.MapGroup("/api/v1");
         AuthEndpoints.Map(api);
         ManagementEndpoints.Map(api);
+        StartupConfigEndpoints.Map(api);
         DeviceMaintenanceEndpoints.Map(api);
         FtpEndpoints.Map(api);
         DataEndpoints.Map(api);

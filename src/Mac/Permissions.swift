@@ -73,7 +73,7 @@ final class DevicePermissions {
         }
     }
 
-    func request(_ id: String, changed: () -> Void) async throws -> JSON {
+    func request(_ id: String, firstLaunch: Bool, changed: () -> Void) async throws -> JSON {
         guard Self.folders[id] != nil || Self.settingsPanes[id] != nil else {
             throw AgentError("unsupported")
         }
@@ -88,7 +88,7 @@ final class DevicePermissions {
         let previous = systemStates[id] ?? results[id]?.state ?? "notDetermined"
         results[id] = Check(state: previous, time: Date(), phase: "requesting", writable: results[id]?.writable)
         changed()
-        let checked = await Self.check(id, directory: path, request: true)
+        let checked = await Self.check(id, directory: path, firstLaunch: firstLaunch, testWait: !firstLaunch)
         if path != nil {
             completeFolderCheck(id, state: checked.state, writable: checked.writable)
         } else {
@@ -123,18 +123,20 @@ final class DevicePermissions {
         return .object(result)
     }
 
-    nonisolated private static func check(_ id: String, directory: String? = nil, request: Bool = false) async -> (state: String, writable: Bool?) {
+    nonisolated private static func check(_ id: String, directory: String? = nil,
+                                          firstLaunch: Bool = false, testWait: Bool = false) async -> (state: String, writable: Bool?) {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let state = directory.map(Self.checkDirectory) ?? (Self.checkSystemPermission(id, request: request), nil)
+                let state = directory.map(Self.checkDirectory) ??
+                    (Self.checkSystemPermission(id, firstLaunch: firstLaunch, testWait: testWait), nil)
                 continuation.resume(returning: state)
             }
         }
     }
 
-    nonisolated private static func checkSystemPermission(_ id: String, request: Bool) -> String {
+    nonisolated private static func checkSystemPermission(_ id: String, firstLaunch: Bool, testWait: Bool) -> String {
         #if FILESHARING_TEST
-        if id == "pasteboard", request,
+        if id == "pasteboard", testWait,
            let release = ProcessInfo.processInfo.environment["FILESHARING_TEST_PASTEBOARD_RELEASE"] {
             let deadline = ContinuousClock.now + .seconds(40)
             while !FileManager.default.fileExists(atPath: release), ContinuousClock.now < deadline {
@@ -144,10 +146,15 @@ final class DevicePermissions {
         return "requiresSystemSettings"
         #else
         if id == "inputMonitoring" {
-            return CGPreflightListenEventAccess() ? "allowed" : "requiresSystemSettings"
+            let allowed = CGPreflightListenEventAccess() || (firstLaunch && CGRequestListenEventAccess())
+            return allowed ? "allowed" : "requiresSystemSettings"
         }
         guard #available(macOS 15.4, *) else { return "unavailable" }
-        switch NSPasteboard.general.accessBehavior {
+        let pasteboard = NSPasteboard.general
+        if firstLaunch, pasteboard.accessBehavior == .default {
+            _ = pasteboard.types
+        }
+        switch pasteboard.accessBehavior {
         case .alwaysAllow: return "allowed"
         case .alwaysDeny: return "denied"
         case .ask: return "requiresSystemSettings"

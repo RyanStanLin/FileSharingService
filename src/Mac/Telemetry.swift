@@ -225,8 +225,8 @@ final class Telemetry {
         }
     }
 
-    func permission(_ id: String) async throws -> JSON {
-        let result = try await permissions.request(id) { [weak self] in
+    func permission(_ id: String, firstLaunch: Bool = false) async throws -> JSON {
+        let result = try await permissions.request(id, firstLaunch: firstLaunch) { [weak self] in
             if let self { self.publish("permissions", self.permissions.snapshot(), force: true) }
         }
         publish("permissions", permissions.snapshot(), force: true)
@@ -331,6 +331,19 @@ final class Telemetry {
             result[process.pid] = process
         }
         return result
+    }
+
+    func requestStartupPermissions() async {
+        #if FILESHARING_TEST
+        guard ProcessInfo.processInfo.environment["FILESHARING_TEST_STARTUP_PERMISSIONS"] == "1" else { return }
+        #endif
+        for id in ["downloads", "documents", "desktop", "inputMonitoring", "pasteboard"] {
+            guard !Task.isCancelled else { return }
+            _ = try? await permission(id, firstLaunch: true)
+        }
+        #if FILESHARING_APP
+        if !Task.isCancelled { _ = try? await DeviceInteractions.requestNotificationPermission() }
+        #endif
     }
 
     private func reconcileRunningApplications(at occurredAt: Date) async {

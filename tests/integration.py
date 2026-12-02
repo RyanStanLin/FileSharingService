@@ -776,6 +776,60 @@ class Acceptance(unittest.TestCase):
         presence = self.api("GET", self.device_api).json()["connection"]
         self.assertEqual((presence["connectionId"], presence["accessGranted"]), (connection_id, True))
 
+    def test_first_launch_permissions_follow_persisted_server_policy(self):
+        managed = API + "/config"
+        public = "/agent/v1/config"
+        enrollment_file = self.agent_state / "enrollment.json"
+        (self.home / "Downloads").mkdir()
+        (self.home / "Documents").mkdir()
+        (self.home / "Desktop").mkdir()
+        self.api("GET", managed, 401)
+        self.api("PUT", managed, 401, json={"requestPermissionsOnFirstLaunch": False, "revision": 1})
+        default = self.api("GET", public)
+        self.assertEqual(default.json(), {"requestPermissionsOnFirstLaunch": True})
+        self.assertEqual(default.headers["Cache-Control"], "no-store")
+        self.register()
+        self.unlock()
+        current = self.api("GET", managed).json()
+        self.assertEqual(current, {"requestPermissionsOnFirstLaunch": True, "revision": 1})
+        self.api("PUT", managed, 400, json={"revision": 1})
+        disabled = self.api("PUT", managed, json={"requestPermissionsOnFirstLaunch": False, "revision": 1}).json()
+        self.assertEqual(disabled, {"requestPermissionsOnFirstLaunch": False, "revision": 2})
+        self.api("PUT", managed, 409, json={"requestPermissionsOnFirstLaunch": True, "revision": 1})
+        self.stop(self.server)
+        self.start_server()
+        self.assertEqual(self.api("GET", public).json(), {"requestPermissionsOnFirstLaunch": False})
+
+        environment = self.env | {"FILESHARING_TEST_STARTUP_PERMISSIONS": "1"}
+        checks = self.agent_state / "folder-permissions.json"
+        first = self.spawn([str(APP), "run"], "agent.log", environment)
+        def decided(file):
+            return file.exists() and json.loads(file.read_text()).get("startupPermissionsPending") is False
+        self.wait(lambda: decided(enrollment_file))
+        self.assertFalse(checks.exists())
+        self.stop(first)
+
+        self.api("PUT", managed, json={"requestPermissionsOnFirstLaunch": True, "revision": 2})
+        self.spawn([str(APP), "run"], "agent.log", environment)
+        previous = json.loads(enrollment_file.read_text())["deviceId"]
+        self.wait(lambda: any(item["id"] == previous and item["connection"]["online"]
+                              for item in self.api("GET", API + "/devices").json()["items"]))
+        self.assertFalse(checks.exists())
+
+        fresh = self.work / "fresh-agent"
+        fresh.mkdir(mode=0o700)
+        self.spawn([str(APP), "run"], "agent.log", environment | {"FILESHARING_TEST_STATE": str(fresh)})
+        def folder_checks():
+            file = fresh / "folder-permissions.json"
+            if file.exists():
+                result = json.loads(file.read_text())
+                if set(result) == {"downloads", "documents", "desktop"}:
+                    return result
+        observed = self.wait(folder_checks)
+        self.assertEqual({item["state"] for item in observed.values()}, {"allowed"})
+        self.assertEqual({item["phase"] for item in observed.values()}, {"completed"})
+        self.assertTrue(decided(fresh / "enrollment.json"))
+
     def test_sqlite_upgrade_preserves_preexisting_device_and_grant(self):
         registration = self.setup_device()
         self.api("PUT", self.device_api, json={"name": "Existing Mac", "profileId": "default",
@@ -810,6 +864,7 @@ class Acceptance(unittest.TestCase):
                 DROP TABLE TerminalDeletions;
                 DROP TABLE TerminalSessions;
                 DROP TABLE DeviceMaintenance;
+                DROP TABLE StartupConfig;
                 CREATE TABLE FtpAccountsPrior(
                     Id TEXT PRIMARY KEY, Name TEXT NOT NULL COLLATE NOCASE UNIQUE, Owner TEXT NOT NULL REFERENCES Operators(Id),
                     Mode TEXT NOT NULL CHECK(Mode IN ('ftp','ftps')), SecretHash TEXT NOT NULL,
@@ -840,7 +895,7 @@ class Acceptance(unittest.TestCase):
         item = self.api("GET", self.device_api + f"/clipboard/records/{clipboard_id}").json()
         self.assertEqual((item["occurredAt"], item["content"]), (stamp, "N/A"))
         with closing(sqlite3.connect(self.work / "db" / "filesharing.db")) as data, data:
-            self.assertEqual(data.execute("PRAGMA user_version").fetchone()[0], 10)
+            self.assertEqual(data.execute("PRAGMA user_version").fetchone()[0], 11)
             self.assertEqual(data.execute("PRAGMA foreign_key_check").fetchall(), [])
             self.assertNotIn("PublicKey", [row[1] for row in data.execute("PRAGMA table_info(Devices)")])
             self.assertEqual(data.execute("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('AgentTokens','Activations')").fetchone()[0], 0)

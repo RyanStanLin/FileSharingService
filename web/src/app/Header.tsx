@@ -7,6 +7,7 @@ import {duration} from '../i18n/format'
 import {MaintenanceCountdown} from '../maintenance/MaintenanceCountdown'
 import {Timestamp, timestampEpoch} from '../ui/Timestamp'
 import {useAppearance} from './AppTheme'
+import {StartupPermissionToggle} from './StartupPermissionToggle'
 import type {AppPage} from './useAppPage'
 import styles from './shell.module.css'
 
@@ -56,7 +57,11 @@ function DeviceMenu({devices, device, select, unlocked, shares, openPath, revoke
             {shares && <ActionList.Item onSelect={shares}>{t('sharedFolders')}</ActionList.Item>}
             <ActionList.Item onSelect={revoke}>{t('connectionRevoke')}</ActionList.Item>
           </>}
-          {unlocked && <ActionList.Divider />}
+          {unlocked && <>
+            <ActionList.Divider />
+            <StartupPermissionToggle />
+            <ActionList.Divider />
+          </>}
           <ActionList.Group title={t('appearance')} selectionVariant="single">
             <ActionList.Item selected={contrast === 'standard'} onSelect={() => setContrast('standard')}>
               {t('standardContrast')}

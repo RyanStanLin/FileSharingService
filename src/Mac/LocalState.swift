@@ -66,8 +66,9 @@ struct LocalRoot: Codable, Equatable, Sendable {
 
 struct Enrollment: Codable, Sendable {
     let deviceId: String
-    let roots: [LocalRoot]
-    let notificationKey: String?
+    var roots: [LocalRoot]
+    var notificationKey: String?
+    var startupPermissionsPending: Bool?
 }
 
 struct LocalState: Sendable {
@@ -110,31 +111,42 @@ struct LocalState: Sendable {
 
     func loadOrCreate(homeWritable: Bool) throws -> Enrollment {
         try withEnrollmentLock {
-            let stored: Enrollment
+            var stored: Enrollment
             do {
                 stored = try enrollment()
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
                 let home = try LocalRoot.authorize(path: Self.home.path(percentEncoded: false), write: homeWritable,
                                                    followsHomePolicy: true)
-                let local = Enrollment(deviceId: JSON.id(), roots: [home], notificationKey: try Self.makeNotificationKey())
+                let local = Enrollment(deviceId: JSON.id(), roots: [home], notificationKey: try Self.makeNotificationKey(),
+                                       startupPermissionsPending: true)
                 try save(local)
                 return local
             }
             let roots = stored.roots.map { $0.upgradingVolumeIdentity().applyingHomePolicy(writable: homeWritable) }
             if roots == stored.roots && stored.notificationKey != nil { return stored }
-            let key = try stored.notificationKey ?? Self.makeNotificationKey()
-            let upgraded = Enrollment(deviceId: stored.deviceId, roots: roots, notificationKey: key)
-            try save(upgraded)
-            return upgraded
+            stored.roots = roots
+            stored.notificationKey = try stored.notificationKey ?? Self.makeNotificationKey()
+            try save(stored)
+            return stored
         }
     }
 
     func updateRoots(_ update: ([LocalRoot]) throws -> [LocalRoot]) throws -> Int {
         try withEnrollmentLock {
-            let stored = try enrollment()
-            let roots = try update(stored.roots)
-            try save(Enrollment(deviceId: stored.deviceId, roots: roots, notificationKey: stored.notificationKey))
-            return roots.count
+            var stored = try enrollment()
+            stored.roots = try update(stored.roots)
+            try save(stored)
+            return stored.roots.count
+        }
+    }
+
+    func consumeStartupPermissionsDecision() throws -> Bool {
+        try withEnrollmentLock {
+            var stored = try enrollment()
+            guard stored.startupPermissionsPending == true else { return false }
+            stored.startupPermissionsPending = false
+            try save(stored)
+            return true
         }
     }
 

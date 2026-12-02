@@ -61,6 +61,34 @@
   flex: none;
 }
 
+.permissionSwitch {
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  inline-size: var(--base-size-32);
+  block-size: var(--base-size-20);
+  padding-inline: var(--base-size-4);
+  border-radius: var(--borderRadius-full);
+  border: var(--borderWidth-thin) solid var(--borderColor-muted);
+  background: var(--bgColor-neutral-muted);
+  color: var(--fgColor-muted);
+}
+
+.permissionSwitch::before {
+  content: "";
+  inline-size: var(--base-size-12);
+  block-size: var(--base-size-12);
+  border-radius: var(--borderRadius-full);
+  background: currentColor;
+}
+
+.permissionSwitch[data-checked="true"] {
+  justify-content: end;
+  background: var(--bgColor-accent-emphasis);
+  border-color: var(--borderColor-accent-emphasis);
+  color: var(--fgColor-onEmphasis);
+}
+
 .online,
 .offline {
   display: inline-block;

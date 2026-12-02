@@ -110,6 +110,7 @@ actor AgentTransport {
     private let id: String
     private let hello: JSON
     private let state: LocalState
+    private let startupPermissionsPending: Bool
     private let files: ScopedFiles
     private let telemetry: Telemetry
     private let observer: DirectoryObserver
@@ -163,6 +164,7 @@ actor AgentTransport {
         self.restartMaintenance = canMaintain ? RestartMaintenance(directory: state.directory) : nil
         self.hello = .object(hello)
         self.state = state
+        self.startupPermissionsPending = enrollment.startupPermissionsPending == true
         self.terminals = TerminalRuntime(state: state, origins: EndpointProfile.origins)
         let files = ScopedFiles(roots: enrollment.roots, state: state)
         self.files = files
@@ -184,7 +186,11 @@ actor AgentTransport {
 
     func run(watchdog: AgentWatchdog) async {
         let terminalSync = Task { await terminals.run() }
-        defer { terminalSync.cancel() }
+        let startup = startupPermissionsPending ? Task { await applyStartupConfig() } : nil
+        defer {
+            startup?.cancel()
+            terminalSync.cancel()
+        }
         monitor.pathUpdateHandler = { [weak self] path in
             let configuration = "\(path.status)-\(path.availableInterfaces)-\(path.gateways)-\(path.supportsIPv4)-\(path.supportsIPv6)"
             let reachability = path.status == .satisfied ? "reachable" : "unavailable"
@@ -275,6 +281,28 @@ actor AgentTransport {
             }
             try? await ContinuousClock().sleep(until: retryAt)
             if networkGeneration != generation { endpointIndex = 0 }
+        }
+    }
+
+    private func applyStartupConfig() async {
+        let session = AgentHttp.createSession(requestTimeout: 5, resourceTimeout: 5)
+        defer { session.finishTasksAndInvalidate() }
+        while !Task.isCancelled {
+            for origin in EndpointProfile.origins {
+                guard !Task.isCancelled else { return }
+                let response = try? await AgentHttp(session: session, base: origin).call("config")
+                guard let enabled = response?["requestPermissionsOnFirstLaunch"].bool, !Task.isCancelled else { continue }
+                do {
+                    if try state.consumeStartupPermissionsDecision(), enabled {
+                        await telemetry.requestStartupPermissions()
+                    }
+                } catch {
+                    logger.error("Could not save the first-launch permission decision.")
+                    break
+                }
+                return
+            }
+            try? await Task.sleep(for: .seconds(30))
         }
     }
 

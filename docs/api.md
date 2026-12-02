@@ -117,6 +117,18 @@ Profile 为 `{id,name,settings,revision}`。采样周期以秒为单位，`0` �
 {"cpu":0,"memory":0,"disk":60,"battery":60,"displays":0,"network":30,"system":60,"agent":60,"power":60,"storage":60,"appsRunning":60,"keepAwake":true}
 ```
 
+## 首次启动权限策略
+
+| 方法与路径 | 请求 | 成功响应 |
+| --- | --- | --- |
+| `GET /agent/v1/config`（完整路径） | 无 | `200 {requestPermissionsOnFirstLaunch}` |
+| `GET /api/v1/config` | 无 | `200 {requestPermissionsOnFirstLaunch,revision}` |
+| `PUT /api/v1/config` | `{requestPermissionsOnFirstLaunch,revision}` | `200 {requestPermissionsOnFirstLaunch,revision}` |
+
+默认开启。读取 Agent 策略无需会话，响应仅含策略布尔值，且禁止缓存。管理接口要求已解锁的 Passkey 会话，写入使用当前 `revision`，版本冲突返回 `409 config_revision_conflict`。实际变更计入审计。
+
+新安装的 Agent 启动时请求配置。服务端暂不可达时，Agent 继续连接流程，并定期重试配置。开启时依次申请 Downloads、Documents、Desktop、输入监控、macOS 15.4 起支持的剪切板授权，以及本地通知。剪切板申请只访问类型信息以触发系统提示。每次新安装只执行一轮，用户在本机处理系统提示。已安装的 Agent 及已处理策略的安装不会因切换开关重复弹窗。
+
 ## Agent 维护模式
 
 `GET/POST /devices/D/maintenance` 读取或开启单台 Mac 的十分钟维护租约，`DELETE /devices/D/maintenance/{leaseId}` 提前结束它。开启需要已授权的当前连接和 Agent 的本地确认。结束支持 Agent 已停机的情况。状态、更新流程及 `maintenance.changed` 订阅见 [维护模式](maintenance-mode.md)。
