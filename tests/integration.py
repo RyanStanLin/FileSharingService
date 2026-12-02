@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import fcntl
 import ftplib
 import hashlib
+from http import HTTPStatus
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -538,12 +539,17 @@ class Acceptance(unittest.TestCase):
     def test_agent_retries_offline_every_five_seconds(self):
         attempts = queue.Queue()
         socket_closed = threading.Event()
+        config_requested = threading.Event()
 
         class OfflinePeer(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
 
             def do_GET(self):
+                if self.path == "/agent/v1/config":
+                    config_requested.set()
+                    self.send_error(503)
+                    return
                 attempts.put((self.path, time.monotonic()))
                 self.connection.settimeout(8)
                 try:
@@ -573,6 +579,7 @@ class Acceptance(unittest.TestCase):
             try:
                 first_path, first = attempts.get(timeout=10)
                 second_path, second = attempts.get(timeout=8)
+                self.assertTrue(config_requested.is_set())
                 self.assertTrue(socket_closed.wait(2))
                 agent.send_signal(signal.SIGUSR1)
                 third_path, third = attempts.get(timeout=8)
@@ -618,7 +625,11 @@ class Acceptance(unittest.TestCase):
             except ConnectionClosed:
                 return
 
-        with serve(accept, "127.0.0.1", 0, ping_interval=None, close_timeout=1) as peer:
+        def config_response(connection, request):
+            if request.path == "/agent/v1/config":
+                return connection.respond(HTTPStatus.SERVICE_UNAVAILABLE, "Config is unavailable")
+
+        with serve(accept, "127.0.0.1", 0, process_request=config_response, ping_interval=None, close_timeout=1) as peer:
             thread = threading.Thread(target=peer.serve_forever, daemon=True)
             thread.start()
             port = peer.socket.getsockname()[1]
@@ -685,6 +696,8 @@ class Acceptance(unittest.TestCase):
             def do_GET(self):
                 if self.path == "/agent/v1/ws":
                     self.respond({"code": "websocket_required"}, 400)
+                elif self.path == "/agent/v1/config":
+                    self.respond({"requestPermissionsOnFirstLaunch": False})
                 elif self.path == "/agent/v1/commands":
                     time.sleep(0.25)
                     self.reply([])

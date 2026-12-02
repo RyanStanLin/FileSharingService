@@ -27,7 +27,7 @@ export function DataFrame({heading, category, eventView, children}: {
         resizable widthStorageKey="filesharing.data-sidebar-width" aria-label={t('dataCategories')}>
         <div className={styles.sidebar}><DataSidebar selected={category} eventView={eventView} /></div>
       </SplitPageLayout.Sidebar>}
-      <SplitPageLayout.Content width="full" padding="none" className={styles.content}>
+      <SplitPageLayout.Content key="data-content" width="full" padding="none" className={styles.content}>
         <Stack as="main" aria-labelledby={heading} className={styles.pane} gap="none">
           {narrow && <div className={styles.mobileNavigation}>
             <Button ref={menu} size="medium" leadingVisual={ListUnorderedIcon} aria-haspopup="dialog" aria-expanded={showNavigation}

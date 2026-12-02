@@ -63,7 +63,7 @@ const dataMessages = {
   dataClipboardHistory: ['Clipboard history', '剪贴板更新'],
   dataClipboardContent: ['Clipboard content', '剪贴板内容'],
   dataClipboardEmptyText: ['Empty text', '空文本'],
-  dataSearchClipboard: ['Search clipboard history', '搜索剪贴板记录'],
+  dataSearchClipboard: ['Search clipboard', '搜索剪贴板'],
   dataNoClipboardRecords: ['No clipboard records', '暂无剪贴板记录'],
   dataNoClipboardMatches: ['No matching clipboard records', '没有匹配的剪贴板记录'],
   dataLoadedRecords: ['Loaded', '已加载'],
