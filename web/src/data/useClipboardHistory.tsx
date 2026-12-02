@@ -1,7 +1,7 @@
-import {useId, useMemo} from 'react'
-import {Button, Heading, Stack} from '@primer/react'
-import {HistoryIcon, SyncIcon} from '@primer/octicons-react'
-import {readClipboardRecord} from '../api/clipboard'
+import {useEffect, useId, useMemo, useState} from 'react'
+import {Button, Heading, Stack, TextInput} from '@primer/react'
+import {HistoryIcon, SearchIcon, SyncIcon} from '@primer/octicons-react'
+import {clipboardSearchLimit, readClipboardRecord} from '../api/clipboard'
 import {useLanguage, type Translate} from '../i18n'
 import {ErrorText, Loading, Retry} from '../ui/Feedback'
 import {useResource} from '../ui/async'
@@ -40,7 +40,15 @@ export function useClipboardHistory({deviceId, newestEvent, streaming, chrome}: 
   chrome: ReadingChrome
 }) {
   const {t, locale} = useLanguage()
-  const archive = useClipboardArchive(deviceId, streaming, newestEvent)
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    const next = search.trim()
+    if (next === query) return
+    const timer = window.setTimeout(() => setQuery(next), 250)
+    return () => window.clearTimeout(timer)
+  }, [search, query])
+  const archive = useClipboardArchive(deviceId, streaming, newestEvent, query)
   const rows = useMemo(() => (archive.page?.items ?? []).map(record => ({
     id: record.id, name: cell(t('dataClipboardEvent')), icon: <HistoryIcon />,
     values: {time: valueCell('occurredAt', record.occurredAt, locale, t),
@@ -56,12 +64,16 @@ export function useClipboardHistory({deviceId, newestEvent, streaming, chrome}: 
   }
   return {
     chrome: archiveChrome,
+    controls: <TextInput type="search" size="medium" leadingVisual={SearchIcon} aria-label={t('dataSearchClipboard')}
+      placeholder={t('dataSearchClipboard')} value={search} maxLength={clipboardSearchLimit} autoComplete="off" spellCheck={false}
+      onChange={event => setSearch(event.target.value)} />,
+    filter: query,
     eventHistoryReady: archive.page !== undefined,
     dataset: {
       key: 'clipboard', title: t('dataClipboardHistory'), nameTitle: t('dataEventKind'),
       columns: [{key: 'time', title: t('dataTime')}, {key: 'content', title: t('dataClipboardContent')}],
       rows, icons: true, details: true, pending: !archive.page && archive.error == null,
-      empty: archive.error == null ? t('dataNoClipboardRecords') : null,
+      empty: archive.error == null ? t(query ? 'dataNoClipboardMatches' : 'dataNoClipboardRecords') : null,
       snapshot: {observedAt: archive.page?.items[0]?.recordedAt ?? null, stale: false},
     },
     pagination: {

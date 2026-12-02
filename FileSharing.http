@@ -309,6 +309,14 @@ Cookie: {{cookie}}
 GET {{api}}/devices/{{device}}/clipboard/records?limit=30
 Cookie: {{cookie}}
 
+### Search archived clipboard text
+POST {{api}}/devices/{{device}}/clipboard/records/search
+Cookie: {{cookie}}
+Origin: {{origin}}
+Content-Type: application/json
+
+{"query":"example text","limit":30}
+
 ### Read an archived clipboard change by event sequence
 GET {{api}}/devices/{{device}}/clipboard/records/{{clipboardRecord}}
 Cookie: {{cookie}}

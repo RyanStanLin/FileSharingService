@@ -1,4 +1,4 @@
-import {query, request} from './client'
+import {query, request, send} from './client'
 import {deviceRoute} from './devices'
 import type {Page} from './types'
 
@@ -15,8 +15,14 @@ function recordsRoute(deviceId: string) {
   return deviceRoute(deviceId) + '/clipboard/records'
 }
 
-export function readClipboardRecords(deviceId: string, cursor: string | undefined, signal: AbortSignal) {
-  return request<Page<ClipboardRecord>>(query(recordsRoute(deviceId), {limit: 50, cursor}), {signal})
+export const clipboardSearchLimit = 200
+
+export function readClipboardRecords(deviceId: string, cursor: string | undefined, signal: AbortSignal, search: string) {
+  const route = recordsRoute(deviceId)
+  const page = {limit: 50, cursor}
+  return search
+    ? send<Page<ClipboardRecord>>(route + '/search', 'POST', {...page, query: search}, {signal})
+    : request<Page<ClipboardRecord>>(query(route, page), {signal})
 }
 
 export function readClipboardRecord(deviceId: string, id: string, signal: AbortSignal) {

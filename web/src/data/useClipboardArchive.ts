@@ -1,10 +1,12 @@
-import {useEffect, useRef} from 'react'
+import {useCallback, useEffect, useRef} from 'react'
 import {readClipboardRecords} from '../api/clipboard'
 import {useRefresh} from '../ui/async'
 import {useCursorArchive} from '../ui/useCursorArchive'
 
-export function useClipboardArchive(deviceId: string | null, streaming: boolean, newestEvent: string | undefined) {
-  const archive = useCursorArchive(deviceId, readClipboardRecords)
+export function useClipboardArchive(deviceId: string | null, streaming: boolean, newestEvent: string | undefined, search: string) {
+  const read = useCallback((id: string, cursor: string | undefined, signal: AbortSignal) =>
+    readClipboardRecords(id, cursor, signal, search), [search])
+  const archive = useCursorArchive(deviceId, read)
   const {refresh} = archive
   const eventTimer = useRef<number | undefined>(undefined)
   const lastEvent = useRef(newestEvent)
@@ -13,7 +15,7 @@ export function useClipboardArchive(deviceId: string | null, streaming: boolean,
   useEffect(() => () => {
     window.clearTimeout(eventTimer.current)
     eventTimer.current = undefined
-  }, [deviceId])
+  }, [deviceId, refresh])
   useRefresh(deviceId !== null && !streaming, refresh, 15_000)
   useEffect(() => {
     if (streaming && !wasStreaming.current) refresh()

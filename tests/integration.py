@@ -2255,8 +2255,7 @@ precondition(board.setString("ISOLATED_CLIPBOARD_CONTENT", forType: .string))
                 self.assertNotIn("ISOLATED_CLIPBOARD_CONTENT", json.dumps(replay))
                 record = self.api("GET", self.device_api + "/clipboard/records/" + clipboard_event["sequence"]).json()
                 self.assertEqual(record["occurredAt"], clipboard_event["payload"]["occurredAt"])
-                self.assertEqual((record["event"], record["content"]), ("clipboard.changed", "N/A"))
-                self.assertNotIn("ISOLATED_CLIPBOARD_CONTENT", json.dumps(record))
+                self.assertEqual((record["event"], record["content"]), ("clipboard.changed", "ISOLATED_CLIPBOARD_CONTENT"))
 
         outsider = self.client()
         registered = self.api("POST", "/agent/v1/connect", session=outsider,
@@ -2268,6 +2267,44 @@ precondition(board.setString("ISOLATED_CLIPBOARD_CONTENT", forType: .string))
         self.assertEqual(reply.json()["code"], "invalid_clipboard_event")
         self.assertEqual(self.api("GET", API + "/events",
                                   params={"deviceId": registered["deviceId"], "topic": "clipboard.changed"}).json()["items"], [])
+
+    def test_clipboard_search_filters_the_device_archive_before_pagination(self):
+        self.register()
+        self.unlock()
+
+        def populate(*contents):
+            device = str(uuid.uuid4())
+            agent = self.api("POST", "/agent/v1/connect", json={"deviceId": device, "name": "Clipboard fixture"}).json()
+            headers = {"X-FileSharing-Channel": agent["channel"]}
+            frames = []
+            for content in contents:
+                payload = {"occurredAt": "2026-11-20T08:31:00+00:00"}
+                if content is not None:
+                    payload["content"] = content
+                frames.append({"type": "event", "id": str(uuid.uuid4()), "topic": "clipboard.changed", "payload": payload})
+            self.api("POST", "/agent/v1/frames", 204, headers=headers, json={"frames": frames})
+            self.api("DELETE", "/agent/v1/connection", 204, headers=headers)
+            return f"{API}/devices/{device}/clipboard/records"
+
+        prefix = "Älpha 100%_ 样本"
+        other = populate(prefix + " another device")
+        archive = populate(prefix + " old", None, "Älpha 100xy 样本", prefix + " new", "unrelated newest")
+        route = archive + "/search"
+        search = {"query": "  älPha 100%_ 样本  ", "limit": 1}
+        self.api("POST", route, 401, self.client(), json=search)
+        first = self.api("POST", route, json=search).json()
+        self.assertEqual([row["content"] for row in first["items"]], [prefix + " new"])
+        self.assertIsNotNone(first["nextCursor"])
+        older = self.api("POST", route, json=search | {"cursor": first["nextCursor"]}).json()
+        self.assertEqual([row["content"] for row in older["items"]], [prefix + " old"])
+        self.assertIsNone(older["nextCursor"])
+        self.assertEqual(self.api("POST", route, json={"query": "missing"}).json(), {"items": [], "nextCursor": None})
+        self.assertEqual(self.api("GET", archive, params={"limit": 1}).json()["items"][0]["content"], "unrelated newest")
+        self.assertEqual(self.api("POST", other + "/search", json=search).json()["items"][0]["content"],
+                         prefix + " another device")
+        for query in ("   ", "x" * 201, "\x00"):
+            invalid = self.api("POST", route, 400, json={"query": query})
+            self.assertEqual(invalid.json()["code"], "invalid_clipboard_search")
 
     def test_durable_interaction_records_keep_details_after_cleanup_and_relogin(self):
         self.register()
@@ -3307,6 +3344,7 @@ precondition(board.setString("ISOLATED_CLIPBOARD_CONTENT", forType: .string))
         contract = self.api("GET", "/openapi/v1.json").json()
         paths = contract["paths"]
         for expected in ("/api/v1/auth/passkeys/recovery", "/api/v1/auth/status", "/api/v1/auth/lock",
+                         "/api/v1/config", "/api/v1/alert-icons", "/api/v1/alert-icons/{iconId}",
                          "/api/v1/devices/{id}/maintenance", "/api/v1/devices/{id}/maintenance/{leaseId}",
                          "/api/v1/devices/{id}/policy", "/api/v1/devices/{id}/connection-access", "/api/v1/devices/{id}/files/thumbnail",
                          "/api/v1/devices/{id}/files/trash", "/api/v1/devices/{id}/files/renames",
@@ -3314,6 +3352,7 @@ precondition(board.setString("ISOLATED_CLIPBOARD_CONTENT", forType: .string))
                          "/api/v1/jobs/{id}/output", "/api/v1/devices/{id}/interactions/dialogs",
                          "/api/v1/devices/{id}/interactions/dialogs/{recordId}",
                          "/api/v1/devices/{id}/clipboard/records", "/api/v1/devices/{id}/clipboard/records/{recordId}",
+                         "/api/v1/devices/{id}/clipboard/records/search",
                          "/api/v1/devices/{id}/interactions/notifications", "/api/v1/ftp/connections",
                          "/api/v1/ftp/accounts/{id}/password/reveal", "/api/v1/devices/{id}/windows",
                          NOTIFICATIONS + "/channels/{id}/verify", NOTIFICATIONS + "/channels/{id}/test",
@@ -3327,6 +3366,7 @@ precondition(board.setString("ISOLATED_CLIPBOARD_CONTENT", forType: .string))
         self.assertIn("204", paths["/api/v1/devices/{id}/windows"]["get"]["responses"])
         schemas = contract["components"]["schemas"]
         self.assertIn("textFields", schemas["DialogRequest"]["properties"])
+        self.assertIn("iconId", schemas["DialogRequest"]["properties"])
         self.assertEqual(set(schemas["DialogTextField"]["properties"]),
                          {"id", "hintText", "defaultText", "disabled", "required", "maskText"})
 

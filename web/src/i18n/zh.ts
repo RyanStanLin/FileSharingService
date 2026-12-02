@@ -190,6 +190,7 @@ export const errorsZh: Readonly<Record<string, string>> = {
   delete_incomplete: '部分项目无法删除，请检查文件夹后重试。',
   revision_conflict: '共享配置已更改，请刷新后重试。',
   config_revision_conflict: '此设置已更改，请按当前状态重试。',
+  invalid_clipboard_search: '请输入不超过 200 字符的剪贴板搜索内容。',
   device_busy: 'Mac 正在处理文件请求，请稍后重试。',
   rate_limited: '请求过多，请稍后重试。',
   device_operation_failed: 'Mac 未能完成这次请求，请重试。',

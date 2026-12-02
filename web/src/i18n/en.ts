@@ -189,6 +189,7 @@ export const errorsEn: Readonly<Record<string, string>> = {
   delete_incomplete: 'Some items could not be deleted. Check the folder before retrying.',
   revision_conflict: 'The share changed. Refresh and try again.',
   config_revision_conflict: 'This setting changed. Try again with the latest value.',
+  invalid_clipboard_search: 'Enter up to 200 characters to search clipboard history.',
   device_busy: 'The Mac is still processing file requests. Try again shortly.',
   rate_limited: 'Too many requests. Wait a moment and retry.',
   device_operation_failed: 'The Mac could not complete this request. Try again.',

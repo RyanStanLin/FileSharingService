@@ -394,11 +394,14 @@ Agent 0.5.1 起，可在同一个 NSAlert 中按顺序显示 1–6 个输入框�
 | `GET /devices/D/interactions/dialogs` | 原生对话框答复摘要 `{id,sequence,deviceId,title,outcome,choiceId,createdAt,recordedAt}`。`id` 等于作业 ID。 |
 | `GET /devices/D/interactions/dialogs/{recordId}` | `{record,request,result}`。`record` 是摘要，`request` 包含标题、提示、选项和字段配置，`result` 是通过校验的原始答复。 |
 | `GET /devices/D/clipboard/records` | 剪贴板变更记录。每项包含 `{id,deviceId,event,occurredAt,recordedAt,content}`。 |
+| `POST /devices/D/clipboard/records/search` | `{query,cursor?,limit?}`，对该设备的归档内容搜索，返回同样的分页结构。 |
 | `GET /devices/D/clipboard/records/{recordId}` | 单条剪贴板变更记录，字段与列表项相同。 |
 
 表单提交、取消和超时的有效设备答复都会入档。`result` 保留 `outcome`、`choiceId`、`text` 和 `respondedAt`，有自定义文本答复时另含 `textValues`。通过本机身份确认时含 `locallyAuthenticated`。详情中的字段配置包含 `id`、`hintText`、`disabled`、`required` 和 `maskText`。预填值只用于原始请求。WebSocket `jobs.changed` 仍发送作业状态，用它的 `payload.id` 查询详情。失败、服务端撤销等无设备答复的状态仍从作业 API 查询。
 
-剪贴板详情中的 `id` 等于 `clipboard.changed` 实时事件的 `item.sequence`。`occurredAt` 为客户端发现变化的时间，`recordedAt` 为服务端入库时间。Agent 0.5.2 起随时间上报固定字符串 `"N/A"`，服务端原样保存和返回 `content`。旧版 Agent 继续上报时间，其新记录的 `content` 为 `null`。此前已保存的档案保留原值。 [设备上报格式](architecture.md#通信协议)
+剪贴板详情中的 `id` 等于 `clipboard.changed` 实时事件的 `item.sequence`。`occurredAt` 为客户端发现变化的时间，`recordedAt` 为服务端入库时间。支持读取剪贴板内容的 Agent 在 macOS 授权允许时上报文本，无法读取时使用 `"N/A"`。服务端原样保存 `content`。旧 Agent 只上报时间时，记录的 `content` 为 `null`。 [设备上报格式](architecture.md#通信协议)
+
+搜索词去除首尾空白后须含 1–200 个 UTF-16 码元。搜索匹配已归档文本的字面子串，忽略大小写，`%` 和 `_` 按普通字符匹配。服务端在分页前筛选，续页沿用同一个 `query`，传入上页的 `nextCursor`。无文本的记录不匹配。搜索词放在 JSON 请求体中，实时事件继续只发布时间和记录标识。
 
 ```json
 {"id":"1203","deviceId":"144bae60-503d-45e3-8a17-ec7a64886c20","event":"clipboard.changed","occurredAt":"2026-11-19T08:22:00Z","recordedAt":"2026-11-19T08:22:01Z","content":"N/A"}
