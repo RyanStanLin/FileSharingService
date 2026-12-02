@@ -47,6 +47,7 @@ jobs:
           cache: pip
           cache-dependency-path: tests/requirements.txt
       - run: python3 -m pip install -r tests/requirements.txt
+      - run: python3 tests/release_version.py
       - name: Build and verify the universal macOS app
         run: scripts/build-agent.sh check
       - name: Test Passkey, file transports, WebSocket and storage
@@ -65,7 +66,18 @@ jobs:
             Acceptance.test_maintenance_restart_is_held_and_can_end_while_agent_is_offline \
             Acceptance.test_maintenance_deadline_recovers_without_server_via_http_fallback \
             Acceptance.test_maintenance_rejects_old_agents_and_releases_unconfirmed_ticket \
+            Acceptance.test_first_launch_permissions_follow_persisted_server_policy \
+            Acceptance.test_custom_alert_icon_reaches_agent_dialog_helper_on_both_transports \
+            Acceptance.test_clipboard_search_filters_the_device_archive_before_pagination \
+            Acceptance.test_openapi_contract \
             Acceptance.test_sqlite_upgrade_preserves_preexisting_device_and_grant
+
+  macos_release:
+    needs: [web, integration]
+    if: github.event_name == 'push' && !github.event.repository.is_template
+    permissions:
+      contents: write
+    uses: ./.github/workflows/macos-release.yml
 
   invalidate_cache:
     if: github.event_name == 'push' && !github.event.repository.is_template

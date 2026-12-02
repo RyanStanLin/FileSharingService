@@ -1,59 +1,62 @@
 name: macOS release
 
 on:
-  push:
-    tags: ['v*']
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing version tag to package
-        required: true
-        type: string
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: macos-release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
-
-env:
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  group: filesharing-macos-release
+  queue: max
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.reserve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Reserve the daily release number
+        id: reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/reserve-macos-version.py
+
   build:
+    needs: version
     runs-on: xcode-27
     timeout-minutes: 20
     env:
       FILESHARING_ORIGIN: https://filesharing.ryanl.in
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
     outputs:
       image: ${{ steps.package.outputs.image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Build and verify the universal DMG
         id: package
         shell: bash
         run: |
-          if [[ ! $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo 'Use a version tag formatted as vMAJOR.MINOR.PATCH.' >&2
-            exit 1
-          fi
           version=${RELEASE_TAG#v}
-          scripts/build-agent.sh dmg "$version"
+          scripts/build-agent.sh dmg "$version" "$GITHUB_RUN_NUMBER"
           image="FileSharingService-$version.dmg"
           cd artifacts
-          if [[ ! -f "$image" ]]; then
-            echo "The tag $RELEASE_TAG does not match the built app version." >&2
-            exit 1
-          fi
           shasum -a 256 -c "$image.sha256"
           printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: macos-dmg
+          name: macos-dmg-${{ needs.version.outputs.tag }}
+          overwrite: true
           path: |
             artifacts/${{ steps.package.outputs.image }}
             artifacts/${{ steps.package.outputs.image }}.sha256
@@ -61,7 +64,7 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -69,13 +72,33 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: macos-dmg
+          name: macos-dmg-${{ needs.version.outputs.tag }}
       - name: Publish the DMG and checksum
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
           IMAGE: ${{ needs.build.outputs.image }}
+        shell: bash
         run: |
           sha256sum -c "$IMAGE.sha256"
-          gh release create "$RELEASE_TAG" "$IMAGE" "$IMAGE.sha256" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --title "FileSharingService $RELEASE_TAG"
+          target="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha)"
+          test "$target" = "$GITHUB_SHA"
+          if release="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets)"; then
+            if jq -e '.isDraft == false' <<< "$release" >/dev/null; then
+              jq -e --arg image "$IMAGE" \
+                '[.assets[] | select(.size > 0) | .name] | (index($image) != null and index($image + ".sha256") != null)' \
+                <<< "$release" >/dev/null
+              exit
+            fi
+          else
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --draft --generate-notes --title "FileSharingService $RELEASE_TAG"
+          fi
+          newest="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --exclude-drafts --exclude-pre-releases \
+            --json tagName --jq '.[].tagName' | awk '/^v[0-9]{8}\.[1-9][0-9]*$/' | sort -V | tail -n 1)"
+          latest=false
+          if [[ "$(printf '%s\n' "$newest" "$RELEASE_TAG" | sort -V | tail -n 1)" == "$RELEASE_TAG" ]]; then
+            latest=true
+          fi
+          gh release upload "$RELEASE_TAG" "$IMAGE" "$IMAGE.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"

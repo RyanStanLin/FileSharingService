@@ -91,7 +91,13 @@ final class Telemetry {
         }
     }
 
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.12"
+    static let version: String = {
+        let bundle = Bundle.main
+        if let release = bundle.object(forInfoDictionaryKey: "FileSharingReleaseVersion") as? String, !release.isEmpty {
+            return release
+        }
+        return bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.5.12"
+    }()
     private static let applicationQueue = DispatchQueue(label: "FileSharing.applications", qos: .utility)
     private let boot = Date()
     private let roots: [LocalRoot]

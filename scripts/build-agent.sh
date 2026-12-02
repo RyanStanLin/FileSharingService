@@ -4,20 +4,35 @@ umask 077
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 mode="${1:-dmg}"
-case "$mode" in test|check|dmg) ;; *) printf '%s\n' 'Usage: scripts/build-agent.sh test|check|dmg [expected-version]' >&2; exit 1;; esac
+case "$mode" in test|check|dmg) ;; *) printf '%s\n' 'Usage: scripts/build-agent.sh test|check|dmg [version] [build-number]' >&2; exit 1;; esac
 
 settings="$root/src/MacApp/Build.xcconfig"
 build_setting() {
     awk -v key="$1" '$1 == key && $2 == "=" { print $3 }' "$settings"
 }
 minimum_macos="$(build_setting MACOSX_DEPLOYMENT_TARGET)"
-version="$(build_setting MARKETING_VERSION)"
-build_number="$(build_setting CURRENT_PROJECT_VERSION)"
+bundle_version="$(build_setting MARKETING_VERSION)"
+build_number="${3:-$(build_setting CURRENT_PROJECT_VERSION)}"
 : "${minimum_macos:?Missing MACOSX_DEPLOYMENT_TARGET in $settings}"
-: "${version:?Missing MARKETING_VERSION in $settings}"
+: "${bundle_version:?Missing MARKETING_VERSION in $settings}"
 : "${build_number:?Missing CURRENT_PROJECT_VERSION in $settings}"
-if [ "${2:-$version}" != "$version" ]; then
-    printf 'Release tag v%s requires app version %s, but Build.xcconfig specifies %s.\n' "$2" "$2" "$version" >&2
+version="${2:-$bundle_version}"
+if [[ "$version" =~ ^([0-9]{4})([0-9]{2})([0-9]{2})\.([1-9][0-9]*)$ ]]; then
+    year="${BASH_REMATCH[1]}"
+    month="${BASH_REMATCH[2]}"
+    day="${BASH_REMATCH[3]}"
+    sequence="${BASH_REMATCH[4]}"
+    if ! python3 -c 'import sys; from datetime import date; date.fromisoformat(sys.argv[1])' "$year-$month-$day"; then
+        printf 'Invalid release date in version %s.\n' "$version" >&2
+        exit 1
+    fi
+    bundle_version="$year.$((10#$month$day)).$sequence"
+elif [ "$version" != "$bundle_version" ]; then
+    printf 'Use a release version in YYYYMMDD.N format, or the local bundle version %s.\n' "$bundle_version" >&2
+    exit 1
+fi
+if [[ ! "$build_number" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'The build number must be a positive integer.\n' >&2
     exit 1
 fi
 
@@ -67,7 +82,8 @@ xcodebuild -project "$root/FileSharingService.xcodeproj" -scheme FileSharingServ
     -destination 'generic/platform=macOS' -derivedDataPath "$stage/DerivedData" -quiet \
     'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
     FILESHARING_ORIGIN="$origin" FILESHARING_BACKUP_ORIGIN="$backup" FILESHARING_MANAGED_USER="$user" \
-    FILESHARING_ALLOW_HOME_WRITE="$writable"
+    FILESHARING_ALLOW_HOME_WRITE="$writable" MARKETING_VERSION="$bundle_version" \
+    CURRENT_PROJECT_VERSION="$build_number" FILESHARING_RELEASE_VERSION="$version"
 
 app="$stage/DerivedData/Build/Products/Release/FileSharingService.app"
 verify_app() {
@@ -94,11 +110,12 @@ verify_app() {
         printf 'The app Info.plist must specify macOS %s as the minimum system version.\n' "$minimum_macos" >&2
         return 1
     fi
-    if [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")" != "$version" ] ||
+    if [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")" != "$bundle_version" ] ||
         [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info")" != "$build_number" ]; then
-        printf 'The app Info.plist must specify version %s and build %s.\n' "$version" "$build_number" >&2
+        printf 'The app Info.plist must specify bundle version %s and build %s.\n' "$bundle_version" "$build_number" >&2
         return 1
     fi
+    test "$(/usr/libexec/PlistBuddy -c 'Print :FileSharingReleaseVersion' "$info")" = "$version"
     test "$("$binary" version)" = "$version"
     test "$(/usr/libexec/PlistBuddy -c 'Print :FileSharingOrigin' "$info")" = "$origin"
     test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$info")" = FileSharing

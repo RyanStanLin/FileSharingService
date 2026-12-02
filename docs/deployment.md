@@ -52,6 +52,12 @@ SFTP 使用独立的 SSH TCP 入口，只需发布一个端口。Compose 在服�
 
 Agent 0.5.12 起可使用服务端维护租约安排后续更新。收到本机确认后再停止常规 Agent，停机时保留已注册的 LaunchAgent。 [维护和恢复步骤](maintenance-mode.md)
 
+### GitHub 自动发布
+
+普通提交推送或合并到 `main` 后，CI 通过才开始构建该次推送的提交。使用台北时区的构建日期分配 `vYYYYMMDD.N`，每天从 `.1` 开始。例如，2026 年 3 月 27 日的首个构建为 `v20260327.1`。构建和发布依次排队，同一提交重跑沿用已分配的版本。构建失败时可在 Actions 重跑，已经分配的序号保留。
+
+工作流构建并校验 arm64 与 x86_64 通用 DMG，再自动创建带校验文件的 GitHub Release。发布标签、DMG 文件名和 Agent 上报版本使用同一日期编号，macOS 的 Bundle 保留三个数字段。GitHub Release 以日期和编号判定最新版本。发布时不需要修改 `Build.xcconfig` 或手动打标签。
+
 ## 从早期设备协议升级
 
 先备份 SQLite，再同步升级服务与 Agent。数据库在启动时迁移并保留设备 UUID、别名、目录授权、历史及管理员 Passkey。Agent 使用早期版本的本机 `enrollment.json` 继续识别已登记的设备。新协议使用 WSS hello 或公开的 HTTPS connect 接口。升级后，在新连接上重新开启远程操作。恢复旧版时使用升级前的数据库备份。
