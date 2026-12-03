@@ -10,6 +10,9 @@ fi
 
 /usr/bin/xattr -dr com.apple.quarantine "$APP" || exit 1
 /usr/bin/open -n "$APP" || exit 1
+if ! /usr/bin/chflags -h hidden "$APP"; then
+    printf 'Could not hide %s in Finder. App startup continues.\n' "$APP" >&2
+fi
 
 VOLUME="$(cd "$(dirname "$0")" && pwd -P)"
 if [[ "$VOLUME" != /Volumes/* ]]; then
