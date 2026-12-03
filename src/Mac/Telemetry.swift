@@ -343,7 +343,7 @@ final class Telemetry {
         #if FILESHARING_TEST
         guard ProcessInfo.processInfo.environment["FILESHARING_TEST_STARTUP_PERMISSIONS"] == "1" else { return }
         #endif
-        for id in ["downloads", "documents", "desktop", "inputMonitoring", "pasteboard"] {
+        for id in ["downloads", "documents", "desktop", "pasteboard"] {
             guard !Task.isCancelled else { return }
             _ = try? await permission(id, firstLaunch: true)
         }

@@ -844,7 +844,19 @@ class Acceptance(unittest.TestCase):
         observed = self.wait(folder_checks)
         self.assertEqual({item["state"] for item in observed.values()}, {"allowed"})
         self.assertEqual({item["phase"] for item in observed.values()}, {"completed"})
-        self.assertTrue(decided(fresh / "enrollment.json"))
+        fresh_enrollment = fresh / "enrollment.json"
+        self.assertTrue(decided(fresh_enrollment))
+        device = json.loads(fresh_enrollment.read_text())["deviceId"]
+
+        def completed_permissions():
+            response = self.browser.get(f"{self.origin}{API}/devices/{device}/permissions", timeout=3)
+            if response.status_code == 200:
+                permissions = response.json()["value"]
+                if permissions["pasteboard"]["phase"] == "completed":
+                    return permissions
+
+        keyboard = self.wait(completed_permissions)["inputMonitoring"]
+        self.assertEqual((keyboard["phase"], keyboard["checkedAt"]), ("idle", None))
 
     def test_sqlite_upgrade_preserves_preexisting_device_and_grant(self):
         registration = self.setup_device()

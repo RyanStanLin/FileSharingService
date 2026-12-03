@@ -146,8 +146,7 @@ final class DevicePermissions {
         return "requiresSystemSettings"
         #else
         if id == "inputMonitoring" {
-            let allowed = CGPreflightListenEventAccess() || (firstLaunch && CGRequestListenEventAccess())
-            return allowed ? "allowed" : "requiresSystemSettings"
+            return CGPreflightListenEventAccess() ? "allowed" : "requiresSystemSettings"
         }
         guard #available(macOS 15.4, *) else { return "unavailable" }
         let pasteboard = NSPasteboard.general
