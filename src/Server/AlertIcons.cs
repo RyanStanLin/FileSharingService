@@ -6,8 +6,8 @@ internal sealed record AlertIconView(string Id, string Name, DateTimeOffset Crea
 
 internal static class AlertIcons
 {
-    private const int UploadBytes = 256 * 1024;
-    private const int UploadDimension = 512;
+    private const int UploadBytes = 1024 * 1024;
+    private const int UploadDimension = 1024;
     private const int IconDimension = 128;
     private const int IconCount = 64;
     private const string ContentType = "image/png";
@@ -53,9 +53,10 @@ internal static class AlertIcons
         var request = context.Request;
         if (!string.Equals(request.ContentType, ContentType, StringComparison.OrdinalIgnoreCase))
             throw new Fault(415, "invalid_alert_icon");
-        if (request.ContentLength > UploadBytes)
+        var contentLength = request.ContentLength;
+        if (contentLength > UploadBytes)
             throw new Fault(413, "alert_icon_too_large");
-        var body = new byte[UploadBytes + 1];
+        var body = new byte[(int)(contentLength ?? UploadBytes) + 1];
         int length = await request.Body.ReadAtLeastAsync(body, body.Length, false, ct);
         if (length > UploadBytes)
             throw new Fault(413, "alert_icon_too_large");
@@ -96,11 +97,13 @@ internal static class AlertIcons
             throw Fault.Bad("invalid_alert_icon");
         using var input = SKData.CreateCopy(upload);
         using var codec = SKCodec.Create(input);
-        if (codec is null || codec.EncodedFormat != SKEncodedImageFormat.Png || codec.FrameCount > 1)
+        if (codec is null || codec.EncodedFormat != SKEncodedImageFormat.Png)
             throw Fault.Bad("invalid_alert_icon");
         var (width, height) = (codec.Info.Width, codec.Info.Height);
         if (width is < 1 or > UploadDimension || height is < 1 or > UploadDimension)
             throw Fault.Bad("invalid_alert_icon_dimensions");
+        if (codec.FrameCount > 1)
+            throw Fault.Bad("invalid_alert_icon");
         using var colorSpace = SKColorSpace.CreateSrgb();
         using var decoded = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul, colorSpace));
         if (codec.GetPixels(decoded.Info, decoded.GetPixels()) != SKCodecResult.Success)

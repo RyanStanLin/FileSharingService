@@ -355,7 +355,7 @@ Agent 0.4.3 起支持遮蔽企业审批码。提交 `askText:true,maskText:true`
 | `GET /alert-icons/{iconId}` | 无 | `200 image/png` |
 | `DELETE /alert-icons/{iconId}` | 无 | `204` |
 
-图标库按管理员隔离，要求已解锁的会话。上传支持最大 256 KiB、512 × 512 像素的静态 PNG，名称最长 80 字符。服务端验证并重新编码为最长边不超过 128 像素的 PNG。每个管理员最多保存 64 个图标。读图响应禁止缓存，上传和删除记入审计。
+图标库按管理员隔离，要求已解锁的会话。上传支持最大 1,048,576 字节、1024 × 1024 像素的静态 PNG，名称最长 80 字符。服务端验证并重新编码为最长边不超过 128 像素的 PNG。每个管理员最多保存 64 个图标。读图响应禁止缓存，上传和删除记入审计。
 
 发送 Alert 时在请求加上 `"iconId":"<图标 UUID>"`。省略时显示 FileSharing 应用图标。服务端通过当前已授权连接发送图标字节，支持 WSS 与 HTTPS 回退。设备连接有 `customAlertIconsSupported:true` 时可使用自定义图标。旧 Agent 返回 `409 custom_alert_icons_unsupported`。图标档案保存 `request.iconId`，再次发送时可沿用。图标删除后，既有记录可读，重发时需改选。找不到图标返回 `404 alert_icon_not_found`。
 

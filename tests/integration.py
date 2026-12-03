@@ -113,17 +113,17 @@ def passive_ports(excluded):
     raise RuntimeError("Could not reserve a local passive port range.")
 
 
+def png_chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
 def png(width=1, height=1, pixels=None):
     signature = b"\x89PNG\r\n\x1a\n"
-
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
     pixels = pixels if pixels is not None else b"\xff\x00\x00" * (width * height)
     stride = width * 3
     scanlines = b"".join(b"\x00" + pixels[row:row + stride] for row in range(0, len(pixels), stride))
-    return signature + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + (
-        chunk(b"IDAT", zlib.compress(scanlines)) + chunk(b"IEND", b"")
+    return signature + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + (
+        png_chunk(b"IDAT", zlib.compress(scanlines)) + png_chunk(b"IEND", b"")
     )
 
 
@@ -1724,9 +1724,25 @@ print(json.dumps({"payload": {"outcome": "submitted", "choiceId": "ok", "text": 
         self.api("POST", icons, 415, params={"name": "SVG"}, headers={"Content-Type": "image/svg+xml"}, data=svg)
         self.api("POST", icons, 400, params={"name": "Wrong bytes"}, headers=headers, data=svg)
         self.api("POST", icons, 400, params={"name": "Incomplete"}, headers=headers, data=png()[:39])
-        dimensions = self.api("POST", icons, 400, params={"name": "Wide"}, headers=headers, data=png(width=513))
-        self.assertEqual(dimensions.json()["code"], "invalid_alert_icon_dimensions")
-        self.api("POST", icons, 413, params={"name": "Large"}, headers=headers, data=b"x" * (256 * 1024 + 1))
+        for width, height in ((1025, 1), (1, 1025)):
+            dimensions = self.api("POST", icons, 400, params={"name": "Oversized dimensions"}, headers=headers,
+                                  data=png(width, height))
+            self.assertEqual(dimensions.json()["code"], "invalid_alert_icon_dimensions")
+
+        maximum = 1024 * 1024
+        raw = png(1024, 1024)
+        end = png_chunk(b"IEND", b"")
+        comment = b"Comment\0"
+        text = comment + b"x" * (maximum - len(raw) - len(comment) - 12)
+        at_limit = raw.removesuffix(end) + png_chunk(b"tEXt", text) + end
+        self.assertEqual(len(at_limit), maximum)
+        accepted = self.api("POST", icons, 201, params={"name": "At the upload limit"}, headers=headers, data=at_limit)
+        largest_image = self.api("GET", accepted.headers["Location"])
+        self.assertEqual(struct.unpack(">II", largest_image.content[16:24]), (128, 128))
+        self.api("DELETE", accepted.headers["Location"], 204)
+        for body in (at_limit + b"x", iter((at_limit, b"x"))):
+            too_large = self.api("POST", icons, 413, params={"name": "Above the byte limit"}, headers=headers, data=body)
+            self.assertEqual(too_large.json()["code"], "alert_icon_too_large")
 
         side = 129
         source = png(side, side, pixels=hashlib.shake_256(b"alert icon fixture").digest(side * side * 3))

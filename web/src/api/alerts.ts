@@ -31,7 +31,7 @@ export interface AlertIcon {
   createdAt: string
 }
 
-export const alertIconUploadLimit = 256 * 1024
+export const alertIconUploadLimit = 1024 * 1024
 const alertIconsRoute = '/alert-icons'
 
 export function readAlertIcons(signal: AbortSignal) {
