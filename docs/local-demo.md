@@ -4,11 +4,11 @@
 
 1. 打开构建脚本输出的 `artifacts/FileSharingService-<版本>.dmg`，把 `FileSharingService.app` 拖到 `Applications`。升级时替换同名 App。
 2. 打开已拖装的 App，也可以在 DMG 里双击 `Open FileSharingService.command`。若 macOS 暂拦首次启动，从「系统设置 → 隐私与安全性」为此 App 选择「仍要打开」。[Apple 的首次打开说明](https://support.apple.com/en-us/102445)
-3. App 会注册内置后台服务。升级后首次打开会将旧注册更新到当前构建。系统要求批准时，在「登录项与扩展」允许 FileSharingService。状态窗口显示注册结果，在线状态在本机测试页确认。客户端或服务端重启后，在 Demo 里为新的设备连接授权。
+3. App 会注册内置后台服务。升级后首次打开会将旧注册更新到当前构建。系统要求批准时，在「登录项与扩展」允许 FileSharingService。App 注册成功后静默退出，在线状态在本机测试页确认。客户端或服务端重启后，在 Demo 里为新的设备连接授权。
 4. 首次使用网页时，打开仓库的 `.local/demo/.env`，把 `FILESHARING_BOOTSTRAP_SECRET` 等号后的值粘贴到部署密钥栏，注册 Passkey 并解锁。建议使用系统当前版本的 Safari 或 Chrome。
 5. 选在线设备并点击「授权当前连接」。在「系统权限」点击「下载目录」的「申请」，在 Mac 系统弹窗里选择允许。网页会显示通过 WebSocket 推送回来的检测状态。再点击「下载」或在路径框输入 `Downloads`，列出文件，对合适的文本文件点击「预览」确认内容。
 6. 剪贴板权限栏查询 macOS 的访问策略。验证更新事件时复制一段测试文本，打开「历史记录 → 剪贴板更新」并刷新。进入详情核对发生时间、入库时间和 Agent 上报的 `N/A`。 [查询 API](api.md#交互与剪贴板历史)
-7. 验证原生通知时，在已安装的 App 中点「启用本地通知」，再用示例请求创建通知作业。用同一份示例验证原生对话框、诊断输出与回退接口。 [API 示例](../FileSharing.http)
+7. 验证原生通知时，先通过首次启动策略或 [本机通知授权命令](deployment.md#macos-拖装-dmg) 申请通知权限，再用示例请求创建通知作业。用同一份示例验证原生对话框、诊断输出与回退接口。 [API 示例](../FileSharing.http)
 8. 在「诊断与交互 → 远程终端」新建会话，运行 `vim note.txt`。在终端画面中输入、按方向键或 Esc，并用 `:wq` 保存退出。调整浏览器宽度或拖动终端右下角可更新 PTY 尺寸。 [终端 API](api.md#远程终端会话)
 9. 关闭页面或重启本机服务端后，回到「远程终端」并选择原会话。Mac 上原进程仍在时会自动重连并补传输出。已终止会话可查看、下载或删除记录。
 
@@ -30,7 +30,7 @@
 
 升级 Agent 后，历史 HOME 共享记录会迁移到稳定的卷 UUID，已有设备与目录标识可继续使用。若新版返回 `root_identity_changed`，请在 Mac 上核对共享根的实际位置和卷，再重新批准该目录。
 
-可再次打开 App 查看状态或停用其后台服务。本机服务器可以用 `scripts/demo-server.sh status` 检查、用 `scripts/demo-server.sh stop` 停止。日志和测试数据库都位于 `.local/demo`。
+可用已安装 App 的 `service-status` 查询后台注册状态，或用 `service-stop` 停用后台服务。本机服务器可以用 `scripts/demo-server.sh status` 检查、用 `scripts/demo-server.sh stop` 停止。日志和测试数据库都位于 `.local/demo`。
 
 Agent 独立处理连接与界面。HTTP 轮询遇到短暂错误时重试当前通道，实际断线后自动重连。后台进程异常退出由 launchd 自动启动。连续约 25 个清醒运行秒内主线程或连接执行器停止推进时，Agent 会退出并交由 launchd 恢复。
 
