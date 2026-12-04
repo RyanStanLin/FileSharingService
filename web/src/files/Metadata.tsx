@@ -57,11 +57,13 @@ export function Metadata({entry, all = false}: {entry?: Entry; all?: boolean}) {
     : [
         ['size', bytes(entry.size, locale)],
         ['created', <Timestamp value={entry.createdAt} variant={variant} />],
+        ['dateAdded', <Timestamp value={entry.addedAt} variant={variant} />],
         ['modified', <Timestamp value={entry.modifiedAt} variant={variant} />],
         ['lastOpened', <Timestamp value={entry.lastOpenedAt} variant={variant} />],
       ]
   if (all) {
     if (folder) facts.push(['created', <Timestamp value={entry.createdAt} variant="exact" />],
+      ['dateAdded', <Timestamp value={entry.addedAt} variant="exact" />],
       ['lastOpened', <Timestamp value={entry.lastOpenedAt} variant="exact" />])
     facts.push(['lastAccessed', <Timestamp value={entry.lastAccessedAt} variant="exact" />], ['kind', entryKind(entry, t)],
       ['owner', number(entry.owner, locale)], ['mode', entry.mode.toString(8).padStart(4, '0')],

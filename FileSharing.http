@@ -342,8 +342,8 @@ Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
 GET {{api}}/audit?deviceId={{device}}
 Cookie: {{cookie}}
 
-### Browse directory
-GET {{api}}/devices/{{device}}/files/entries?rootId={{root}}&path=Demo&hidden=true&sort=modifiedAt&direction=desc&limit=20
+### Browse directory by Date Added
+GET {{api}}/devices/{{device}}/files/entries?rootId={{root}}&path=Demo&hidden=true&sort=addedAt&direction=desc&limit=20
 Cookie: {{cookie}}
 
 ### Read metadata

@@ -175,11 +175,13 @@ Agent 0.5.4 起，自动 HOME 共享对本机用户可写的普通路径开放�
 | `POST /devices/D/files/trash` | `{rootId,path,version}` | `200 {path,trashName}` |
 | `DELETE /devices/D/files/entry` | `rootId,path,version,recursive?` | `204` 永久删除 |
 
-`hidden=true` 显示允许访问的隐藏项。排序键为 `name`、`size`、`createdAt`、`modifiedAt`、`type`、`lastOpenedAt`。默认名称升序，方向用 `asc` 或 `desc`。目录的列表 size 值为 0，递归大小见 `folder.folderSize`。目录页依次传入 `nextOffset` 和上一页的 `revision`，保持过滤与排序条件。收到 `snapshot_changed` 后从第 1 页重取。前端用 `snapshotRevision` 对照 WS 的 `previousRevision`，两个 revision 的用途不同。
+`hidden=true` 显示允许访问的隐藏项。排序键为 `name`、`size`、`createdAt`、`addedAt`、`modifiedAt`、`type`、`lastOpenedAt`。默认名称升序，方向用 `asc` 或 `desc`。目录的列表 size 值为 0，递归大小见 `folder.folderSize`。目录页依次传入 `nextOffset` 和上一页的 `revision`，保持过滤与排序条件。收到 `snapshot_changed` 后从第 1 页重取。前端用 `snapshotRevision` 对照 WS 的 `previousRevision`，两个 revision 的用途不同。
 
 ```json
-{"revision":"page-revision","snapshotRevision":"directory-snapshot","total":1,"items":[{"name":"plan.pdf","path":"project/plan.pdf","fullPath":"/Users/managed/project/plan.pdf","kind":"file","size":2048,"createdAt":"2026-11-19T08:21:00Z","modifiedAt":"2026-11-19T08:22:00Z","lastOpenedAt":null,"lastAccessedAt":"2026-11-19T08:22:00Z","fileType":"com.adobe.pdf","extension":"pdf","owner":501,"mode":420,"version":"entry-version","hidden":false,"thumbnail":"pdf","folder":null}],"nextOffset":null}
+{"revision":"page-revision","snapshotRevision":"directory-snapshot","total":1,"items":[{"name":"plan.pdf","path":"project/plan.pdf","fullPath":"/Users/managed/project/plan.pdf","kind":"file","size":2048,"createdAt":"2026-11-19T08:21:00Z","addedAt":"2026-11-19T08:21:30Z","modifiedAt":"2026-11-19T08:22:00Z","lastOpenedAt":null,"lastAccessedAt":"2026-11-19T08:22:00Z","fileType":"com.adobe.pdf","extension":"pdf","owner":501,"mode":420,"version":"entry-version","hidden":false,"thumbnail":"pdf","folder":null}],"nextOffset":null}
 ```
+
+`addedAt` 是 macOS 文件系统记录的项目加入当前目录的时间。旧版 Agent、不支持该属性的卷和无法确定单一目录加入时间的硬链接会返回 `null`。按该字段升序时缺失值在前，降序时在后。同值按名称升序排列。 [Apple Date Added 属性](https://developer.apple.com/documentation/foundation/urlresourcekey/addedtodirectorydatekey)
 
 `mode` 是 POSIX 数字权限，上例 420 即 `0644`。lastOpenedAt 使用 Spotlight 的 LastUsedDate，未索引时为 `null`。缩略图值为 `image`、`pdf`、`file`、`folder` 或 `null`。前端按需加载 PNG。图片和 PDF 以有界尺寸取预览，其余取类型图标。目录的聚合形如 `{folderSize:7248,filesCount:5,foldersCount:2,complete:true}`。聚合跳过受保护目录，达到扫描限制或遇到权限不足时可返回 `complete:false`。废纸篓适用于与用户 HOME 同卷且 Finder 废纸篓可访问的项目。永久删除非空目录需要 `recursive=true`，并检查条目版本和范围。
 
@@ -426,8 +428,10 @@ Agent 0.5.1 起，可在同一个 NSAlert 中按顺序显示 1–6 个输入框�
 ```
 
 ```json
-{"type":"event","id":"browse-folder","item":{"sequence":"1203","deviceId":"144bae60-503d-45e3-8a17-ec7a64886c20","topic":"files.changed","time":"2026-11-19T08:22:00Z","payload":{"watchId":"93327b87-7c53-4a91-85c3-78105b3916b8","rootId":"84a38c77-f769-4e27-b6d0-331281675ebd","path":"project","change":{"watchId":"93327b87-7c53-4a91-85c3-78105b3916b8","kind":"delta","previousRevision":"directory-snapshot","revision":"directory-snapshot-next","changes":[{"kind":"renamed","fromPath":"project/plan.pdf","entry":{"name":"revised.pdf","path":"project/revised.pdf","kind":"file","version":"next-version"}}]}}}}
+{"type":"event","id":"browse-folder","item":{"sequence":"1203","deviceId":"144bae60-503d-45e3-8a17-ec7a64886c20","topic":"files.changed","time":"2026-11-19T08:22:00Z","payload":{"watchId":"93327b87-7c53-4a91-85c3-78105b3916b8","rootId":"84a38c77-f769-4e27-b6d0-331281675ebd","path":"project","change":{"watchId":"93327b87-7c53-4a91-85c3-78105b3916b8","kind":"delta","previousRevision":"directory-snapshot","revision":"directory-snapshot-next","changes":[{"kind":"renamed","fromPath":"project/plan.pdf","entry":{"name":"revised.pdf","path":"project/revised.pdf","kind":"file","addedAt":"2026-11-19T08:21:30Z","version":"next-version"}}]}}}}
 ```
+
+目录增量的 `entry.addedAt` 来自对应目录快照。旧版 Agent 的增量消息可能省略该字段。
 
 ```json
 {"type":"unsubscribe","id":"browse-folder"}

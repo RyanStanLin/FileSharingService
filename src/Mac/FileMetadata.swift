@@ -1,11 +1,42 @@
 import AppKit
 import CoreServices
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
+extension Descriptor {
+    private struct AddedDateAttributes {
+        var length: UInt32 = 0
+        var returned = attribute_set_t()
+        var time = timespec()
+    }
+
+    func dateAdded(for name: String) -> Date? {
+        let dateAttribute = UInt32(ATTR_CMN_ADDEDTIME)
+        var request = attrlist()
+        request.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+        request.commonattr = dateAttribute | UInt32(ATTR_CMN_RETURNED_ATTRS)
+        var attributes = AddedDateAttributes()
+        let result = withUnsafeMutableBytes(of: &attributes) {
+            getattrlistat(fd, name, &request, $0.baseAddress!, $0.count, UInt(FSOPT_NOFOLLOW))
+        }
+        guard result == 0, attributes.length == MemoryLayout<AddedDateAttributes>.size,
+              attributes.returned.commonattr & dateAttribute != 0,
+              attributes.time.tv_sec != 0 || attributes.time.tv_nsec != 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(attributes.time.tv_sec) + Double(attributes.time.tv_nsec) / 1_000_000_000)
+    }
+}
+
 extension FileItem {
+    func withDateAdded(in directory: Descriptor) -> FileItem {
+        guard kind == "directory" || info.st_nlink == 1 else { return self }
+        var item = self
+        item.added = directory.dateAdded(for: relative.isEmpty ? "." : name)
+        return item
+    }
+
     var fileExtension: String? {
         guard kind == "file", let suffix = (name as NSString).pathExtension.nonEmpty else { return nil }
         return suffix

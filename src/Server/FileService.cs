@@ -9,7 +9,7 @@ namespace FileSharing;
 internal sealed record FileEntry(string Name, string Path, string FullPath, string Kind, long Size, DateTimeOffset? CreatedAt,
     DateTimeOffset ModifiedAt, long Owner, int Mode, string Version, bool Hidden, string? Extension = null,
     DateTimeOffset? LastOpenedAt = null, DateTimeOffset? LastAccessedAt = null, string? FileType = null,
-    string? Thumbnail = null, FolderSummary? Folder = null);
+    string? Thumbnail = null, FolderSummary? Folder = null, DateTimeOffset? AddedAt = null);
 internal sealed record FolderSummary(long FolderSize, long FilesCount, long FoldersCount, bool Complete);
 internal sealed record DirectoryPage(string Revision, IReadOnlyList<FileEntry> Items, int? NextOffset, int Total, string SnapshotRevision);
 internal sealed record FileLocation(string RootId, string Path);
@@ -47,7 +47,7 @@ internal sealed class FileService(DeviceService devices, AgentBroker broker, Rev
     {
         if (offset < 0 || offset > 50_000 || offset > 0 && revision is null || limit is < 1 or > 200)
             throw Fault.Bad("invalid_directory_page");
-        if (sort is not ("name" or "size" or "createdAt" or "modifiedAt" or "type" or "lastOpenedAt"))
+        if (sort is not ("name" or "size" or "createdAt" or "addedAt" or "modifiedAt" or "type" or "lastOpenedAt"))
             throw Fault.Bad("invalid_sort");
         var root = await Allow(review, device, rootId, false, ct, connectionId);
         return await ListGranted(root, path, hidden, offset, limit, revision, ct, sort, descending);

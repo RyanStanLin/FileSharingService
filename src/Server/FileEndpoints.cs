@@ -5,7 +5,8 @@ internal static class FileEndpoints
     public static void Map(RouteGroupBuilder devices, RouteGroupBuilder api)
     {
         var files = devices.MapGroup("/files").WithTags("Files");
-        files.MapGet("/entries", Browse).WithSummary("List the requested directory at a consistent revision");
+        files.MapGet("/entries", Browse).WithSummary("List the requested directory at a consistent revision")
+            .WithDescription("Sort by name, size, createdAt, addedAt, modifiedAt, type, or lastOpenedAt. The addedAt field is null when the device cannot report it.");
         files.MapGet("/entry", Stat).WithSummary("Return metadata for one entry");
         files.MapPost("/directories", Directory).WithSummary("Create a directory within a writable root");
         files.MapPost("/moves", Move).WithSummary("Rename or move an entry within its root");

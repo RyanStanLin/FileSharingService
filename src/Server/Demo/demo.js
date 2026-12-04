@@ -638,7 +638,7 @@ function entryRow(root, entry) {
         fileButton(action, "下载", () => readFile(root, entry, false))
     }
     const type = cell(entry.kind === "directory" ? "文件夹" : entry.fileType ?? entry.kind)
-    row.append(thumbnailCell(root, entry), name, type, size, timeCell(entry.createdAt),
+    row.append(thumbnailCell(root, entry), name, type, size, timeCell(entry.createdAt), timeCell(entry.addedAt),
         timeCell(entry.modifiedAt), timeCell(entry.lastOpenedAt), action)
     return row
 }

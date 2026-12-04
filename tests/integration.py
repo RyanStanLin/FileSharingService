@@ -964,6 +964,38 @@ class Acceptance(unittest.TestCase):
         (self.home / "changed.txt").touch()
         self.api("GET", self.files_api + "/entries", 409, params=parameters | {"offset": 2, "revision": page["revision"]})
 
+    def test_date_added_tracks_directory_moves_and_sorts_across_pages(self):
+        self.setup_device()
+        folder = self.home / "added-sort"
+        folder.mkdir()
+        moved = self.home / "a-later.txt"
+        moved.write_text("Created before it was moved")
+        original = self.entry(moved.name)
+        (folder / "z-first.txt").write_text("Added to the folder first")
+        first = self.entry("added-sort/z-first.txt")
+        moved.rename(folder / moved.name)
+        later = self.entry("added-sort/a-later.txt")
+        self.assertEqual(later["createdAt"], original["createdAt"])
+        self.assertLess(datetime.fromisoformat(later["createdAt"]), datetime.fromisoformat(first["createdAt"]))
+        self.assertGreater(datetime.fromisoformat(later["addedAt"]), datetime.fromisoformat(first["addedAt"]))
+
+        source = self.work / "link-target.txt"
+        source.touch()
+        os.link(source, folder / "m-missing.txt")
+        self.assertIsNone(self.entry("added-sort/m-missing.txt")["addedAt"])
+        expected = ["m-missing.txt", "z-first.txt", "a-later.txt"]
+        for direction, names in (("asc", expected), ("desc", expected[::-1])):
+            with self.subTest(direction=direction):
+                params = self.params("added-sort", sort="addedAt", direction=direction, limit=2)
+                page = self.api("GET", self.files_api + "/entries", params=params).json()
+                self.assertEqual(page["nextOffset"], 2)
+                next_page = self.api("GET", self.files_api + "/entries", params=params | {
+                    "offset": page["nextOffset"], "revision": page["revision"]}).json()
+                self.assertIsNone(next_page["nextOffset"])
+                self.assertEqual([row["name"] for row in page["items"] + next_page["items"]], names)
+                self.assertEqual({row["name"]: row["addedAt"] for row in page["items"] + next_page["items"]},
+                                 {"m-missing.txt": None, "z-first.txt": first["addedAt"], "a-later.txt": later["addedAt"]})
+
     def test_directory_websocket_rename_and_external_change(self):
         self.setup_device()
         folder = self.home / "watched"
@@ -988,6 +1020,8 @@ class Acceptance(unittest.TestCase):
             self.assertEqual(delta["fromPath"], "watched/before.txt")
             self.assertEqual(delta["entry"]["path"], "watched/after.txt")
             self.assertEqual(delta["entry"]["extension"], "txt")
+            self.assertEqual(datetime.fromisoformat(delta["entry"]["addedAt"]),
+                             datetime.fromisoformat(self.entry("watched/after.txt")["addedAt"]))
             (folder / "after.txt").write_text("updated fixture")
             self.receive(channel, change("updated"))
             channel.send(json.dumps({"type": "unsubscribe", "id": "watch-directory"}))
@@ -3406,6 +3440,7 @@ precondition(board.setString("ISOLATED_CLIPBOARD_CONTENT", forType: .string))
         self.assertIn("WindowSnapshot", contract["components"]["schemas"])
         self.assertIn("204", paths["/api/v1/devices/{id}/windows"]["get"]["responses"])
         schemas = contract["components"]["schemas"]
+        self.assertEqual(schemas["FileEntry"]["properties"]["addedAt"]["format"], "date-time")
         self.assertIn("textFields", schemas["DialogRequest"]["properties"])
         self.assertIn("iconId", schemas["DialogRequest"]["properties"])
         self.assertEqual(set(schemas["DialogTextField"]["properties"]),

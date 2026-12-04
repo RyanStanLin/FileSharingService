@@ -64,7 +64,7 @@ final class DirectoryObserver {
         }
 
         static func smallMap(_ content: DirectoryContents) -> [String: FileItem]? {
-            content.entries.count > 2_048 ? nil : Dictionary(uniqueKeysWithValues: content.entries.map { ($0.name, $0) })
+            content.entries.count > DirectoryContents.deltaEntryLimit ? nil : Dictionary(uniqueKeysWithValues: content.entries.map { ($0.name, $0) })
         }
     }
 
@@ -98,7 +98,7 @@ final class DirectoryObserver {
         starting[id] = notification
         defer { starting.removeValue(forKey: id) }
 
-        let (allowed, content) = try await files.watchTarget(rootKey: root, path: path)
+        let (allowed, content) = try await files.watchTarget(rootKey: root, path: path, includeAddedDates: !notification)
         try Task.checkCancellation()
         let absolute = path.isEmpty ? allowed.path : allowed.path + "/" + path
         guard let stream = NativeDirectoryStream(path: absolute, action: { [weak self] resync in
@@ -167,7 +167,7 @@ final class DirectoryObserver {
 
     private func update(_ id: String, _ entry: Entry) async {
         do {
-            let (_, snapshot) = try await files.watchTarget(rootKey: entry.root, path: entry.path)
+            let (_, snapshot) = try await files.watchTarget(rootKey: entry.root, path: entry.path, includeAddedDates: entry.owner == nil)
             guard entries[id] === entry, entry.expires > Date() else { return }
             let invalidated = entry.resync
             entry.resync = false

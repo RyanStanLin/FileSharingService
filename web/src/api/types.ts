@@ -73,6 +73,7 @@ export interface Entry {
   kind: 'file' | 'directory' | 'symlink' | 'other'
   size: number
   createdAt: string | null
+  addedAt?: string | null
   modifiedAt: string | null
   lastOpenedAt: string | null
   lastAccessedAt: string | null
@@ -92,7 +93,7 @@ export interface Location {
   kind: 'folder' | 'file'
 }
 
-export type SortKey = 'name' | 'size' | 'createdAt' | 'modifiedAt' | 'type' | 'lastOpenedAt'
+export type SortKey = 'name' | 'size' | 'createdAt' | 'addedAt' | 'modifiedAt' | 'type' | 'lastOpenedAt'
 
 export interface DirectoryPage {
   revision: string
