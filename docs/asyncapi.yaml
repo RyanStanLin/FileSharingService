@@ -607,3 +607,8 @@ components:
                   entry:
                     type: object
                     description: FileEntry metadata from the REST contract.
+                    properties:
+                      addedAt:
+                        type: [string, 'null']
+                        format: date-time
+                        description: Date the item was added to its directory, when available from the agent.

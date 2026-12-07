@@ -35,7 +35,7 @@ struct FileSharingAgent {
             }
         }
         #if FILESHARING_APP || FILESHARING_TEST
-        if arguments.isEmpty || arguments == ["run"] || arguments == ["dialog-helper"] {
+        if arguments.isEmpty || arguments == ["run"] || arguments == ["dialog-helper"] || arguments == ["request-notifications"] {
             let app = NSApplication.shared
             app.setActivationPolicy(.accessory)
             Task { await execute(arguments, launchWatchdog: launchWatchdog); exit(EXIT_SUCCESS) }
@@ -52,7 +52,7 @@ struct FileSharingAgent {
         do {
             #if FILESHARING_APP
             if arguments.isEmpty {
-                await FirstLaunch.show()
+                await FirstLaunch.registerOnOpen()
                 return
             }
             if arguments == ["service-status"] {
@@ -61,6 +61,15 @@ struct FileSharingAgent {
             }
             if arguments == ["service-repair"] {
                 try await FirstLaunch.repair()
+                return
+            }
+            if arguments == ["service-stop"] {
+                try await FirstLaunch.stop()
+                return
+            }
+            if arguments == ["request-notifications"] {
+                let allowed = try await DeviceInteractions.requestNotificationPermission()
+                print(allowed ? "notificationPermission=allowed" : "notificationPermission=denied")
                 return
             }
             if arguments == ["dialog-helper"] {

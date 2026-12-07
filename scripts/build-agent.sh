@@ -137,15 +137,7 @@ payload="$stage/volume"
 mkdir -p "$payload"
 ditto "$app" "$payload/FileSharingService.app"
 ln -s /Applications "$payload/Applications"
-install -m 755 "$root/scripts/open-installed-app.command" "$payload/Open FileSharingService.command"
-cat > "$payload/安装说明.txt" <<'TEXT'
-1. 将 FileSharingService 拖进 Applications。
-2. 双击 Open FileSharingService.command，或从 Applications 打开 FileSharingService。
-3. macOS 如拦截首次打开，在「系统设置 → 隐私与安全性」选择「仍要打开」。
-4. 首次启动会注册后台服务。系统要求确认时，请在「登录项与扩展」允许 FileSharingService。
-5. 再次打开 App 可以查看状态或停用后台服务。
-TEXT
-printf '%s\n' 'xattr -dr com.apple.quarantine' > "$payload/xattr.txt"
+install -m 755 "$root/scripts/Launch.command" "$payload/Launch.command"
 
 image="$stage/FileSharingService.dmg"
 hdiutil create -quiet -volname FileSharingService -srcfolder "$payload" -format UDZO -fs HFS+ "$image"
@@ -168,8 +160,8 @@ for ((attempt = 0; attempt < 5; attempt++)); do
 done
 verify_app "$mount/FileSharingService.app"
 test "$(readlink "$mount/Applications")" = /Applications
-test -x "$mount/Open FileSharingService.command"
-printf '%s\n' 'xattr -dr com.apple.quarantine' | cmp - "$mount/xattr.txt"
+test -x "$mount/Launch.command"
+cmp "$root/scripts/Launch.command" "$mount/Launch.command"
 diskutil eject "$mount" >/dev/null
 mount=""
 name="FileSharingService-$version.dmg"

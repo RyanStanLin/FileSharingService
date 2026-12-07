@@ -45,12 +45,22 @@ SFTP 使用独立的 SSH TCP 入口，只需发布一个端口。Compose 在服�
 在 Xcode 打开 `FileSharingService.xcodeproj`。App 和后台进程共用一个 App bundle，内置 LaunchAgent 由 `SMAppService` 在首次打开时注册。
 
 - 用 `scripts/build-agent.sh dmg` 构建部署包，默认连接 `https://filesharing.ryanl.in`。可通过 `FILESHARING_ORIGIN` 指定其他部署的 HTTPS 地址。产物位于 `artifacts`。可选的 `FILESHARING_MANAGED_USER` 限定登录账户。自动 HOME 共享默认允许普通目录写入。显式设置 `FILESHARING_ALLOW_HOME_WRITE=NO` 可保留仅在获准的系统目录内写入的旧规则。
-- 打开 DMG，把 App 拖入 Applications，再打开已安装的 App。首次打开遵照 macOS 的单 App 放行流程。包内的启动脚本打开已安装 App。
-- 从 `/Applications/FileSharingService.app` 首次打开会通过 Service Management 注册内置 LaunchAgent。App 记录当前构建的指纹并在升级后首次打开时刷新注册。按系统提示在「登录项与扩展」允许后台运行。此后由 launchd 管理登录启动和异常重启。用户可再次打开 App 查看注册状态或停用服务。
+- 打开 DMG，把 App 拖入 Applications，再双击包内的 `Launch.command`。脚本移除已安装 App 的隔离属性并启动 App，接着给 `/Applications/FileSharingService.app` 设置 Finder 隐藏标记，然后推出安装卷并将对应的原始 DMG 移入废纸篓。升级后运行新版脚本会再次设置隐藏标记。
+- 从 `/Applications/FileSharingService.app` 首次打开会通过 Service Management 注册内置 LaunchAgent。App 记录当前构建的指纹并在升级后首次打开时刷新注册。注册成功后 App 静默退出。按系统提示在「登录项与扩展」允许后台运行，之后由 launchd 管理登录启动和异常重启。在线状态可在管理网页查看。
 - Agent 上线后，选择当前设备连接开启远程文件操作。Desktop、Documents 和 Downloads 由用户在 macOS 的授权弹窗或系统设置中处理。若需新增企业目录，在受管用户进程调用 App 内的 `roots add read|write /absolute/path`，重启后台服务后在管理端授权。
 - DMG 采用本地 ad-hoc 签名的非公证 App，并内置用户 LaunchAgent。仓库中的特权电源辅助代码独立于这份拖装包。文件联调用默认本机地址时，Agent 保持只读并关闭电源修改。 [Apple 的首次打开说明](https://support.apple.com/en-us/102445) · [Apple 的内置 LaunchAgent 布局](https://developer.apple.com/documentation/servicemanagement/updating-helper-executables-from-earlier-versions-of-macos)
 
 Agent 0.5.12 起可使用服务端维护租约安排后续更新。收到本机确认后再停止常规 Agent，停机时保留已注册的 LaunchAgent。 [维护和恢复步骤](maintenance-mode.md)
+
+在 Finder 按 `⌘⇧.` 可查看隐藏项目。若要恢复 FileSharingService 的默认显示，在终端运行 `/usr/bin/chflags -h nohidden /Applications/FileSharingService.app`。
+
+在 Mac 的 Terminal 可以查询注册状态、手动申请本地通知权限或停用后台服务。停用会注销 LaunchAgent。
+
+```sh
+/Applications/FileSharingService.app/Contents/MacOS/FileSharingService service-status
+/Applications/FileSharingService.app/Contents/MacOS/FileSharingService request-notifications
+/Applications/FileSharingService.app/Contents/MacOS/FileSharingService service-stop
+```
 
 ### GitHub 自动发布
 

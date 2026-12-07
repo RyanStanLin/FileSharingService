@@ -183,13 +183,15 @@ class LocalDemoBrowser(unittest.TestCase):
             const cells = document.querySelector('#entries tr').cells
             return {name: cells[1].firstChild.textContent, extension: cells[1].lastChild.textContent,
                     type: cells[2].textContent, bytes: cells[3].title, created: cells[4].firstChild.dateTime,
-                    modified: Date.parse(cells[5].firstChild.dateTime) / 1000,
-                    lastOpened: cells[6].querySelector('time')?.dateTime ?? cells[6].textContent}
+                    added: Date.parse(cells[5].firstChild.dateTime) / 1000,
+                    modified: Date.parse(cells[6].firstChild.dateTime) / 1000,
+                    lastOpened: cells[7].querySelector('time')?.dateTime ?? cells[7].textContent}
         })()""")
         self.assertEqual((metadata["name"], metadata["extension"], metadata["type"], metadata["bytes"]),
                          (image.name, ".png", "public.png", f"{image.stat().st_size:,} B"))
         self.assertTrue(metadata["created"] and metadata["lastOpened"])
         self.assertEqual(metadata["modified"], 1_710_000_000)
+        self.assertGreater(metadata["added"], metadata["modified"])
 
         first_name = "document.querySelector('#entries .file-name')?.textContent"
         browser.evaluate("document.querySelector('[data-sort=size]').click()")
@@ -207,6 +209,10 @@ class LocalDemoBrowser(unittest.TestCase):
 
         browser.evaluate("document.querySelector('[data-sort=modifiedAt]').click()")
         browser.wait(first_name + " === 'a-small.txt'")
+        browser.evaluate("document.querySelector('[data-sort=addedAt]').click()")
+        browser.wait(first_name + " === " + json.dumps(image.name))
+        browser.evaluate("document.querySelector('[data-sort=addedAt]').click()")
+        browser.wait(first_name + " === 'sample-80.txt'")
         browser.evaluate("document.querySelector('[data-sort=name]').click()")
         browser.wait(first_name + " === " + json.dumps(image.name))
         browser.evaluate("document.querySelector('#show-hidden').click()")

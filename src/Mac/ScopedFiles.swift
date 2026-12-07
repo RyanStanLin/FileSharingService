@@ -41,6 +41,7 @@ struct FileItem {
     let relative: String
     let root: LocalRoot
     let info: stat
+    var added: Date? = nil
 
     var kind: String {
         switch info.st_mode & S_IFMT {
@@ -68,13 +69,15 @@ struct FileItem {
         ["name": .string(name), "path": .string(relative), "fullPath": .string(relative.isEmpty ? root.path : root.path + "/" + relative),
          "kind": .string(kind), "size": .integer(kind == "file" ? info.st_size : 0), "owner": .integer(Int64(info.st_uid)),
          "mode": .integer(Int64(info.st_mode & 0o7777)), "version": .string(version), "hidden": .boolean(hidden),
-         "createdAt": created.map(JSON.date) ?? .null, "modifiedAt": .date(modified),
+         "createdAt": created.map(JSON.date) ?? .null, "addedAt": added.map(JSON.date) ?? .null, "modifiedAt": .date(modified),
          "lastOpenedAt": lastOpened.map(JSON.date) ?? .null, "lastAccessedAt": accessed.map(JSON.date) ?? .null,
          "fileType": .string(contentType.identifier), "extension": .text(fileExtension), "thumbnail": .text(thumbnail)]
     }
 }
 
 struct DirectoryContents {
+    static let deltaEntryLimit = 2_048
+
     let revision: String
     let entries: [FileItem]
     let deviceNumber: Int32
@@ -120,12 +123,14 @@ final class ScopedFiles: @unchecked Sendable {
         }
     }
 
-    func watchTarget(rootKey: String, path: String) async throws -> (LocalRoot, DirectoryContents) {
+    func watchTarget(rootKey: String, path: String, includeAddedDates: Bool) async throws -> (LocalRoot, DirectoryContents) {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 continuation.resume(with: Result {
                     let root = try self.root(rootKey)
-                    return (root, try self.list(root: root, relative: path))
+                    let limit = includeAddedDates ? DirectoryContents.deltaEntryLimit : 0
+                    let snapshot = try self.list(root: root, relative: path, addedDateLimit: limit).contents
+                    return (root, snapshot)
                 })
             }
         }
@@ -209,16 +214,18 @@ final class ScopedFiles: @unchecked Sendable {
     private func metadata(root: LocalRoot, path: String) throws -> FileItem {
         if path.isEmpty {
             let descriptor = try openRoot(root)
-            return FileItem(name: root.label, relative: "", root: root, info: try descriptor.info())
+            return FileItem(name: root.label, relative: "", root: root, info: try descriptor.info()).withDateAdded(in: descriptor)
         }
         let (directory, name) = try parent(root, path, write: false)
         return try item(root, directory, name, path)
     }
 
-    private func item(_ root: LocalRoot, _ directory: Descriptor, _ name: String, _ path: String) throws -> FileItem {
+    private func item(_ root: LocalRoot, _ directory: Descriptor, _ name: String, _ path: String,
+                      includeAddedDate: Bool = true) throws -> FileItem {
         var data = stat()
         guard fstatat(directory.fd, name, &data, AT_SYMLINK_NOFOLLOW) == 0 else { throw Self.failure() }
-        return FileItem(name: name, relative: path, root: root, info: data)
+        let item = FileItem(name: name, relative: path, root: root, info: data)
+        return includeAddedDate ? item.withDateAdded(in: directory) : item
     }
 
     private func names(_ dir: Descriptor, maximum: Int = 50_000) throws -> [String] {
@@ -248,7 +255,8 @@ final class ScopedFiles: @unchecked Sendable {
         }
     }
 
-    private func list(root: LocalRoot, relative: String) throws -> DirectoryContents {
+    private func list(root: LocalRoot, relative: String, addedDateLimit: Int = 0)
+        throws -> (contents: DirectoryContents, directory: Descriptor) {
         let path = try components(relative)
         let directory = try traverse(root, path[...])
         let before = try directory.info()
@@ -260,11 +268,12 @@ final class ScopedFiles: @unchecked Sendable {
             else { continue }
             let child = relative.isEmpty ? name : relative + "/" + name
             do {
-                entries.append(try item(root, directory, name, child))
+                entries.append(try item(root, directory, name, child, includeAddedDate: false))
             } catch let error as AgentError where error.code == "not_found" {
                 throw AgentError("snapshot_changed")
             }
         }
+        if entries.count <= addedDateLimit { entries = entries.map { $0.withDateAdded(in: directory) } }
         let after = try directory.info()
         guard before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec, before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec else {
             throw AgentError("snapshot_changed")
@@ -275,11 +284,11 @@ final class ScopedFiles: @unchecked Sendable {
             digest.update(data: [0])
             digest.update(data: Data(entry.version.utf8))
         }
-        return DirectoryContents(revision: Data(digest.finalize()).base64URL, entries: entries, deviceNumber: before.st_dev)
+        return (DirectoryContents(revision: Data(digest.finalize()).base64URL, entries: entries, deviceNumber: before.st_dev), directory)
     }
 
     private func page(_ root: LocalRoot, _ path: String, _ input: JSON) throws -> JSON {
-        let listing = try list(root: root, relative: path)
+        let (listing, directory) = try list(root: root, relative: path)
         let offset = try input.requireInt("offset")
         let limit = try input.requireInt("limit")
         let sort = input["sort"].string ?? "name"
@@ -287,25 +296,33 @@ final class ScopedFiles: @unchecked Sendable {
         let hidden = input["hidden"].bool == true
         guard offset >= 0, offset <= 50_000, limit > 0, limit <= 200 else { throw AgentError("invalid_request") }
         let visible = hidden ? listing.entries : listing.entries.filter { !$0.hidden }
-        let opened = sort == "lastOpenedAt" ? visible.map { ($0, $0.lastOpened) } : visible.map { ($0, nil as Date?) }
+        let rows = visible.map { item -> (item: FileItem, sortDate: Date?) in
+            switch sort {
+            case "lastOpenedAt": return (item, item.lastOpened)
+            case "addedAt":
+                let dated = item.withDateAdded(in: directory)
+                return (dated, dated.added)
+            default: return (item, nil)
+            }
+        }
         var stamp = SHA256()
         stamp.update(data: Data("\(listing.revision):\(sort):\(descending):\(hidden)".utf8))
-        if sort == "lastOpenedAt" {
-            for (_, date) in opened {
+        if sort == "lastOpenedAt" || sort == "addedAt" {
+            for (_, date) in rows {
                 stamp.update(data: Data("\(date?.timeIntervalSince1970 ?? -1);".utf8))
             }
         }
         let revision = Data(stamp.finalize()).base64URL
         if let expected = input["revision"].string, expected != revision { throw AgentError("snapshot_changed") }
-        let sorted = opened.sorted { lhs, rhs in
-            let a = lhs.0
-            let b = rhs.0
+        let sorted = rows.sorted { lhs, rhs in
+            let a = lhs.item
+            let b = rhs.item
             let result: ComparisonResult
             switch sort {
             case "size": result = cmp(a.kind == "file" ? a.info.st_size : 0, b.kind == "file" ? b.info.st_size : 0)
             case "createdAt": result = cmp(a.created ?? .distantPast, b.created ?? .distantPast)
             case "modifiedAt": result = cmp(a.modified, b.modified)
-            case "lastOpenedAt": result = cmp(lhs.1 ?? .distantPast, rhs.1 ?? .distantPast)
+            case "lastOpenedAt", "addedAt": result = cmp(lhs.sortDate ?? .distantPast, rhs.sortDate ?? .distantPast)
             case "type": result = cmp(a.contentType.identifier, b.contentType.identifier)
             default: result = .orderedSame
             }
@@ -315,7 +332,9 @@ final class ScopedFiles: @unchecked Sendable {
             }
             return result == (descending ? .orderedDescending : .orderedAscending)
         }
-        let page = sorted.dropFirst(Int(offset)).prefix(Int(limit)).map { $0.0.value }
+        let page = sorted.dropFirst(Int(offset)).prefix(Int(limit)).map { row in
+            (sort == "addedAt" ? row.item : row.item.withDateAdded(in: directory)).value
+        }
         let next = Int(offset) + page.count
         return ["revision": .string(revision), "items": .array(page), "total": .integer(Int64(sorted.count)),
                 "snapshotRevision": .string(listing.revision),
@@ -336,7 +355,7 @@ final class ScopedFiles: @unchecked Sendable {
         var pending = [path]
         while let current = pending.popLast(), files + folders < 50_000 {
             let snapshot: DirectoryContents
-            do { snapshot = try list(root: root, relative: current) }
+            do { snapshot = try list(root: root, relative: current).contents }
             catch let error as AgentError where ["permission_denied", "filesystem_access_denied", "too_large"].contains(error.code) {
                 complete = false
                 continue

@@ -17,8 +17,7 @@ enum FirstLaunch {
         return Bundle.main.bundleURL.resolvingSymlinksInPath().path == canonical.path
     }
 
-    static func show() async {
-        let app = NSApplication.shared
+    static func registerOnOpen() async {
         guard isInstalled else {
             showMessage("请先安装 FileSharingService", "将 App 拖到「应用程序」，然后从「应用程序」打开。")
             return
@@ -33,41 +32,16 @@ enum FirstLaunch {
             showMessage("后台服务注册失败", errorMessage(error))
             return
         }
-        let alert = NSAlert()
         switch status {
         case .enabled:
-            alert.messageText = "后台服务已注册"
-            alert.informativeText = EndpointProfile.localDemo
-                ? "请在本机测试页确认 FileSharingService 与服务器的连接状态。"
-                : "请在管理后台确认 FileSharingService 与服务器的连接状态。"
-            if EndpointProfile.localDemo {
-                alert.addButton(withTitle: "打开本机测试页")
-            } else {
-                alert.addButton(withTitle: "完成")
-            }
-            alert.addButton(withTitle: "关闭")
-            alert.addButton(withTitle: "停用后台服务")
-            alert.addButton(withTitle: "启用本地通知")
-            app.activate()
-            let choice = alert.runModal()
-            if choice == .alertFirstButtonReturn && EndpointProfile.localDemo {
-                NSWorkspace.shared.open(EndpointProfile.origins[0].appendingPathComponent("demo"))
-            } else if choice == .alertThirdButtonReturn {
-                await disable()
-            } else if choice.rawValue == NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + 3 {
-                let allowed = (try? await DeviceInteractions.requestNotificationPermission()) ?? false
-                if allowed {
-                    showMessage("通知已启用", "管理服务发送的通知会按 macOS 的通知设置显示。")
-                } else {
-                    showMessage("通知未启用", "可在「系统设置 → 通知」中开启 FileSharingService 通知。")
-                }
-            }
+            return
         case .requiresApproval:
+            let alert = NSAlert()
             alert.messageText = "请允许后台运行"
             alert.informativeText = "在「登录项与扩展」里允许 FileSharingService，以启动服务并连接服务器。"
             alert.addButton(withTitle: "打开登录项与扩展")
             alert.addButton(withTitle: "关闭")
-            app.activate()
+            NSApplication.shared.activate()
             if alert.runModal() == .alertFirstButtonReturn {
                 SMAppService.openSystemSettingsLoginItems()
             }
@@ -85,6 +59,20 @@ enum FirstLaunch {
     static func repair() async throws {
         let status = try await registerInstalled(force: true)
         print("agent=\(plistName) status=\(status.rawValue)")
+    }
+
+    static func stop() async throws {
+        guard isInstalled else { throw AgentError("service_install_path_required") }
+        try validateBundle()
+        let state = try LocalState()
+        let lock = try lockRegistration(state)
+        defer { close(lock) }
+        let background = service
+        if background.status == .enabled || background.status == .requiresApproval {
+            try await background.unregister()
+            logger.notice("Stopped the installed app's background service.")
+        }
+        print("agent=\(plistName) status=\(background.status.rawValue)")
     }
 
     private static func validateBundle() throws {
@@ -130,18 +118,6 @@ enum FirstLaunch {
             logger.notice("Registered the installed app. Service status \(registered.rawValue, privacy: .public).")
         }
         return registered
-    }
-
-    private static func disable() async {
-        do {
-            let state = try LocalState()
-            let lock = try lockRegistration(state)
-            defer { close(lock) }
-            try await service.unregister()
-            logger.notice("Stopped the installed app's background service.")
-        } catch {
-            showMessage("无法停用后台服务", errorMessage(error))
-        }
     }
 
     private static func lockRegistration(_ state: LocalState) throws -> Int32 {
